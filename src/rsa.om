@@ -81,7 +81,10 @@ put ot_rsa_kv 0 1
 ret true
 end
 note n and e big-endian, leading zero bytes allowed. Refused: n zero, even, under the minimum size or over
-note 16384 bits; e even, below 3, or not below n.
+note 16384 bits; e even, below 3, not below n, or 2^32 or more.
+note The e < 2^32 limit contains untrusted input: a key comes from a peer's certificate chain before the peer is
+note authenticated, and an exponent as long as a 16384-bit modulus would cost about 24k Montgomery products per
+note verify. Deployed RSA keys use e = 3 or 65537; a larger e is a defined refusal (false), never a trap.
 fn ot_rsa_load n view uchar * e view uchar * to bool
 zn = ot_rsa_lz n
 ze = ot_rsa_lz e
@@ -91,6 +94,9 @@ end
 nl = sub len n zn
 el = sub len e ze
 if or gt nl 2048 gt el nl
+ret false
+end
+if gt el 4
 ret false
 end
 mb = get ot_rsa_minbits 0

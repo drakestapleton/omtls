@@ -10,3 +10,4 @@ rsa_siglen_skip|src/rsa.om|if or eq get ot_rsa_kv 0 0 ne len sig k|if eq get ot_
 rsa_e_below_n_skip|src/rsa.om|if ge ot_bn_cmp ee nn 512 0|if false
 bn_mont_no_final_subtraction|src/bn.om|if or ne get t get c 0 0 ot_bn_ge o c|if false
 bn_modexp_x_below_n_skip|src/bn.om|if ge ot_bn_cmp xx nn 512 0|if false
+rsa_e_over_32bit_accepted|src/rsa.om|if gt el 4|if false
