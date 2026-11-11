@@ -1,0 +1,7 @@
+=tests/fixtures/srv/root.pem
+=tests/fixtures/srv/leaf-good.der
+=tests/fixtures/srv/leaf-key.txt
+=tests/fixtures/srv/leaf-other.der
+=tests/fixtures/srv/leaf-expired.der
+=tests/fixtures/srv/leaf-untrusted.der
+=tests/fixtures/srv/untrusted-root.pem
