@@ -10,8 +10,10 @@ note   BOOLEAN 0x00/0xFF; a DEFAULT value present (version v1, critical FALSE, c
 note   refused. version is v3 when extensions are present and v2 or v3 when unique IDs are present;
 note   serialNumber positive, at most 20 octets (4.1.2.2); tbsCertificate.signature byte-equal to
 note   signatureAlgorithm (4.1.1.2); signatureValue and subjectPublicKey with no unused bits; nothing
-note   after the last field; no extension twice (4.2); extension lists, EKU, SAN and name-constraint
-note   subtree lists non-empty; Name is SEQUENCE OF non-empty SET OF { OID, one value }; validity
+note   after the last field; no extension twice (4.2: the extension OIDs of a certificate are sorted and
+note   neighbours compared, O(S log S) for a certificate of S bytes, no count cap); keyUsage with
+note   DER-minimal unused bits (X.690 11.2.2: the lowest used bit of the last byte is set); extension
+note   lists, EKU, SAN and name-constraint subtree lists non-empty; Name is SEQUENCE OF non-empty SET OF { OID, one value }; validity
 note   times per 4.1.2.5: UTCTime through 2049, GeneralizedTime from 2050 (a GeneralizedTime before 2050
 note   is refused), Z only, seconds present. An empty subject needs a critical subjectAltName (4.2.1.6).
 note   A presented certificate that breaks any of these is code 1. Two rules are relaxed for trust-store
@@ -44,8 +46,11 @@ note   with cA TRUE; its pathLenConstraint, when present, is at least the number
 note   and the leaf (self-issued ones counted too: stricter than 6.1.4 (l)); its keyUsage, when present,
 note   has keyCertSign; the leaf's keyUsage, when present, has digitalSignature (TLS 1.3 signs with it);
 note   extKeyUsage, when present on the leaf or an intermediate, includes serverAuth or
-note   anyExtendedKeyUsage; nameConstraints of every issuer: each dNSName SAN of the leaf matches no
-note   excluded dNSName subtree and, when there are permitted dNSName subtrees, matches one of them. A
+note   anyExtendedKeyUsage; nameConstraints of every issuer: each dNSName SAN of the leaf, and the host
+note   when it is a DNS name, matches no excluded dNSName subtree and, when there are permitted dNSName
+note   subtrees, matches one of them; a wildcard SAN "*.D" is also refused when an excluded subtree lies
+note   strictly below D (the wildcard would cover a name the issuer may not certify). The host check is
+note   implied by the SAN checks (the host matched a SAN) and is kept as defence in depth. A
 note   subtree "example.com" matches that name and names ending ".example.com"; ".example.com" matches
 note   only the latter; an empty one matches all. Other forms are ignored when the extension is not
 note   critical (code 7 when it is).
@@ -82,9 +87,15 @@ note ot_x5_st: 0 trust-store records, 1 store bytes used by them, 2 presented re
 note certificates refused, 4 store write position, 5 bundle certificates not loaded
 global ot_x5_st ulong 8
 global ot_x5_nw long 1
-note ot_x5_ps: 0 the first extension of the certificate being parsed, 1 its version, 2 1 while the trust
-note store is parsed
+note ot_x5_ps: 0 the number of extension OIDs listed in ot_x5_eo, 1 the version of the certificate
+note being parsed, 2 1 while the trust store is parsed
 global ot_x5_ps ulong 3
+note ot_x5_eo: the extension OIDs of the certificate being parsed, offset << 24 | length (both below
+note 2^24: the store is 16 MiB); ot_x5_et the merge buffer. An extension takes at least 7 bytes, so
+note 2400000 entries hold every extension a certificate in the store can have.
+const ot_x5_me ulong 2400000
+global ot_x5_eo ulong 2400000
+global ot_x5_et ulong 2400000
 global ot_x5_pth ulong 261120
 global ot_x5_cur ulong 261120
 global ot_x5_on uchar 261120
@@ -414,43 +425,123 @@ if or ne ot_der_nd e eq ot_der_vl 0
 ret false
 end
 k = ot_der_vo
-put ot_x5_ps 0 k
+put ot_x5_ps 0 0
 while lt k e bound 16777216
 if eq ot_der_ex k e 48 false
 ret false
 end
 m = ot_der_nd
-if eq ot_x5_ext ot_der_vo m r k false
+if eq ot_x5_ext ot_der_vo m r false
 ret false
 end
 k = m
 end
-ret true
+ret ot_x5_nodup
 end
 
-note ot_x5_dup: an earlier extension of this certificate (from ot_x5_ps 0 up to k) has the OID [o, o+l)
-fn ot_x5_dup o ulong l ulong k ulong to bool
-q = get ot_x5_ps 0
-while lt q k bound 16777216
-if eq ot_der_ex q k 48 false
-ret true
-end
-m = ot_der_nd
-if eq ot_der_ex ot_der_vo m 6 false
-ret true
-end
-if eq ot_der_vl l
-if ot_der_eq ot_der_vo o l
-ret true
-end
-end
-q = m
-end
+note ot_x5_eadd: list the extension OID [o, o + l) for the duplicate check
+fn ot_x5_eadd o ulong l ulong to bool
+n = get ot_x5_ps 0
+if ge n ot_x5_me
 ret false
 end
+put ot_x5_eo n or shl o 24 l
+put ot_x5_ps 0 add n 1
+ret true
+end
 
-note ot_x5_ext: one Extension's contents [v, m); k is where the Extension starts
-fn ot_x5_ext v ulong m ulong r ulong k ulong to bool
+note ot_x5_ocmp: order of two listed OIDs: 0 a first, 1 equal, 2 b first (length, then bytes)
+fn ot_x5_ocmp a ulong b ulong to ulong
+la = and a 16777215
+lb = and b 16777215
+if lt la lb
+ret 0
+end
+if gt la lb
+ret 2
+end
+oa = shr a 24
+ob = shr b 24
+for i ulong la bound 16777216
+x = get ot_der_m add oa i
+y = get ot_der_m add ob i
+if lt x y
+ret 0
+end
+if gt x y
+ret 2
+end
+end
+ret 1
+end
+
+note ot_x5_mrg: merge the sorted runs ot_x5_eo [lo, md) and [md, hi) into ot_x5_et [lo, hi)
+fn ot_x5_mrg lo ulong md ulong hi ulong to void
+i = lo
+j = md
+k = lo
+while lt k hi bound 16777216
+tk = false
+if lt i md
+if ge j hi
+tk = true
+else
+if ne ot_x5_ocmp get ot_x5_eo i get ot_x5_eo j 2
+tk = true
+end
+end
+end
+if tk
+put ot_x5_et k get ot_x5_eo i
+i = add i 1
+else
+put ot_x5_et k get ot_x5_eo j
+j = add j 1
+end
+k = add k 1
+end
+end
+
+note ot_x5_pass: one bottom-up merge pass with runs of w over n entries, then back into ot_x5_eo
+fn ot_x5_pass w ulong n ulong to void
+lo = ulong 0
+while lt lo n bound 16777216
+md = add lo w
+if gt md n
+md = n
+end
+hi = add md w
+if gt hi n
+hi = n
+end
+ot_x5_mrg lo md hi
+lo = hi
+end
+for i ulong n bound 16777216
+put ot_x5_eo i get ot_x5_et i
+end
+end
+
+note ot_x5_nodup: sort the listed extension OIDs (bottom-up merge sort) and refuse two equal ones
+fn ot_x5_nodup to bool
+n = get ot_x5_ps 0
+w = ulong 1
+while lt w n bound 64
+ot_x5_pass w n
+w = mul w 2
+end
+for i ulong n bound 16777216
+if gt i 0
+if eq ot_x5_ocmp get ot_x5_eo sub i 1 get ot_x5_eo i 1
+ret false
+end
+end
+end
+ret true
+end
+
+note ot_x5_ext: one Extension's contents [v, m)
+fn ot_x5_ext v ulong m ulong r ulong to bool
 if eq ot_der_ex v m 6 false
 ret false
 end
@@ -460,7 +551,7 @@ i = ot_der_nd
 if eq ot_der_okoid o l false
 ret false
 end
-if ot_x5_dup o l k
+if eq ot_x5_eadd o l false
 ret false
 end
 c = false
@@ -554,8 +645,8 @@ end
 ret eq i e
 end
 
-note ot_x5_ku: KeyUsage BIT STRING (DER: no trailing zero byte, so at least one bit; only
-note decipherOnly may be set in the second byte)
+note ot_x5_ku: KeyUsage BIT STRING (DER, X.690 11.2.2: trailing zero bits removed, so the lowest used
+note bit of the last byte is set and at least one bit is; only decipherOnly may be set in the second byte)
 fn ot_x5_ku v ulong e ulong r ulong to bool
 if eq ot_der_ex v e 3 false
 ret false
@@ -571,7 +662,8 @@ end
 if eq ot_der_okbits o n false
 ret false
 end
-if eq get ot_der_m add o sub n 1 0
+u = get ot_der_m o
+if eq and shr get ot_der_m add o sub n 1 u 1 0
 ret false
 end
 x = shl ulong get ot_der_m add o 1 8
@@ -1350,12 +1442,15 @@ end
 ret false
 end
 
-note ot_x5_ncl: the leaf lf against one subtree list [a, j); ex: excluded, else permitted
+note ot_x5_ncl: the leaf lf and the host against one subtree list [a, j); ex: excluded, else permitted
 fn ot_x5_ncl a ulong j ulong lf ulong ex bool to bool
 if eq ex false
 if eq ot_x5_ncany a j 0 0 true false
 ret true
 end
+end
+if eq ot_x5_nchok a j ex false
+ret false
 end
 k = ot_x5_g lf 16
 e = add k ot_x5_g lf 17
@@ -1365,14 +1460,131 @@ ret false
 end
 m = ot_der_nd
 if eq ot_der_tg 130
-h = ot_x5_ncany a j ot_der_vo ot_der_vl false
+v = ot_der_vo
+l = ot_der_vl
+h = ot_x5_ncany a j v l false
 if eq h ex
 ret false
+end
+if ex
+if ot_x5_ncwb a j v l
+ret false
+end
 end
 end
 k = m
 end
 ret true
+end
+
+note ot_x5_dch: the dNSName constraint [c, c + cl) (store) matches the host (ot_x5_hb, lower case)
+fn ot_x5_dch c ulong cl ulong to bool
+hn = get ot_x5_hs 0
+if eq cl 0
+ret true
+end
+if lt hn cl
+ret false
+end
+o = sub hn cl
+for i ulong cl bound 16777216
+if ne ot_x5_low get ot_der_m add c i get ot_x5_hb add o i
+ret false
+end
+end
+if eq get ot_der_m c 46
+ret gt hn cl
+end
+if eq hn cl
+ret true
+end
+ret eq get ot_x5_hb sub o 1 46
+end
+
+note ot_x5_nchst: a plain dNSName subtree of the list [a, j) matches the host
+fn ot_x5_nchst a ulong j ulong to bool
+k = a
+while lt k j bound 16777216
+if eq ot_der_ex k j 48 false
+ret false
+end
+m = ot_der_nd
+if ot_der_rd ot_der_vo m
+if and eq ot_der_tg 130 eq ot_der_nd m
+if ot_x5_dch ot_der_vo ot_der_vl
+ret true
+end
+end
+end
+k = m
+end
+ret false
+end
+
+note ot_x5_nchok: a DNS host satisfies the subtree list [a, j) (excluded: matches none; permitted: the
+note caller has found a dNSName subtree, the host matches one); an IP host is not a dNSName
+fn ot_x5_nchok a ulong j ulong ex bool to bool
+if ne get ot_x5_hs 1 0
+ret true
+end
+h = ot_x5_nchst a j
+if ex
+ret eq h false
+end
+ret h
+end
+
+note ot_x5_below: the constraint [c, c + cl) without a leading dot is a name strictly below the name
+note [d, d + dl) (store, case-insensitive)
+fn ot_x5_below c ulong cl ulong d ulong dl ulong to bool
+x = c
+n = cl
+if gt n 0
+if eq get ot_der_m x 46
+x = add x 1
+n = sub n 1
+end
+end
+if le n dl
+ret false
+end
+o = add x sub n dl
+if ne get ot_der_m sub o 1 46
+ret false
+end
+for i ulong dl bound 16777216
+if ne ot_x5_low get ot_der_m add o i ot_x5_low get ot_der_m add d i
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_ncwb: the SAN [v, v + l) is a wildcard "*.D" and an excluded plain dNSName subtree of the
+note list [a, j) lies strictly below D
+fn ot_x5_ncwb a ulong j ulong v ulong l ulong to bool
+if lt l 3
+ret false
+end
+if or ne get ot_der_m v 42 ne get ot_der_m add v 1 46
+ret false
+end
+k = a
+while lt k j bound 16777216
+if eq ot_der_ex k j 48 false
+ret false
+end
+m = ot_der_nd
+if ot_der_rd ot_der_vo m
+if and eq ot_der_tg 130 eq ot_der_nd m
+if ot_x5_below ot_der_vo ot_der_vl add v 2 sub l 2
+ret true
+end
+end
+end
+k = m
+end
+ret false
 end
 
 note ot_x5_ncok: the leaf's dNSName SANs satisfy the nameConstraints of record r

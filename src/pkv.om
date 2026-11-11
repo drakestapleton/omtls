@@ -385,13 +385,17 @@ end
 ret true
 end
 
-note ot_pk_bits: subjectPublicKey BIT STRING exactly [b, e) with no unused bits; its bytes after the
-note unused-bits byte go to ot_pk_k 3 (offset) and 4 (length)
+note ot_pk_bits: subjectPublicKey BIT STRING exactly [b, e) with no unused bits and at least one key
+note byte (an empty key is malformed for every algorithm); its bytes after the unused-bits byte go to
+note ot_pk_k 3 (offset) and 4 (length)
 fn ot_pk_bits b ulong e ulong to bool
 if eq ot_der_ex b e 3 false
 ret false
 end
 if ne ot_der_nd e
+ret false
+end
+if lt ot_der_vl 2
 ret false
 end
 if eq ot_der_okbits ot_der_vo ot_der_vl false
@@ -445,20 +449,24 @@ end
 ret ot_rsa_key part n 0 nl part x 0 el
 end
 
-note ot_pk_ek: load the EC key of ot_pk_k into the EC module
+note ot_pk_ek: load the EC key of ot_pk_k into the EC module. Only an uncompressed point has the right
+note length (65 bytes for P-256, 97 for P-384); any other length (empty, compressed, hybrid) is refused
+note here, before ot_ec_key reads a byte of it.
 fn ot_pk_ek to bool
-q = new uchar 256 0
+q = new uchar 97 0
 pl = get ot_pk_k 4
-if gt pl 256
+c = ulong 1
+w = ulong 65
+if eq get ot_pk_k 0 4
+c = 2
+w = 97
+end
+if ne pl w
 ret false
 end
 o = get ot_pk_k 3
-for i ulong pl bound 16777216
+for i ulong pl bound 97
 put q i get ot_der_m add o i
-end
-c = ulong 1
-if eq get ot_pk_k 0 4
-c = 2
 end
 ret ot_ec_key c part q 0 pl
 end

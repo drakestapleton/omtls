@@ -6,7 +6,8 @@ note   R <name> <expected ot_x5_roots result> <bundle>
 note   C <name> <expected code> <now> <host> <bundle> <leaf.der> [<cert.der> ...]
 note       (host "-" is the empty host; the bundle is reloaded only when it differs from the last one)
 note   V <name> OK|BAD <scheme (decimal)> <leaf.der> <message file> <signature file>
-note   P <name> OK|BAD <cert.der>   ot_x5_add alone: OK = the certificate parses
+note   P <name> OK|BAD <cert.der> [<max_ms>]   ot_x5_add alone: OK = the certificate parses; with max_ms
+note       the ot_x5_add call must also return within that many milliseconds (monotonic clock)
 note   Z <name> <now> <host> <bundle> <leaf.der> <issuer.der>: robustness: every strict prefix of the leaf is
 note       refused by ot_x5_add, and with each single byte of the leaf inverted ot_x5_add and ot_x5_check
 note       return (a trap fails the whole run)
@@ -17,6 +18,7 @@ text ot_x5_wV "V"
 text ot_x5_wP "P"
 text ot_x5_wZ "Z"
 text ot_x5_mA "a strict prefix was accepted"
+text ot_x5_mB "over its time bound, ms="
 text ot_x5_wK "OK"
 text ot_x5_wX "BAD"
 text ot_x5_wT "--time"
@@ -268,7 +270,7 @@ ot_x5_zipass
 end
 
 fn ot_x5_zP b edit uchar * to void
-if ne ot_x5_ztn 4
+if or lt ot_x5_ztn 4 gt ot_x5_ztn 5
 ot_x5_zifail ot_x5_ar ot_x5_m4
 ret
 end
@@ -278,7 +280,15 @@ ot_x5_zifail ot_x5_ar ot_x5_m6
 ret
 end
 ot_x5_reset
+t0 = monons
 r = gt ot_x5_add part b 0 ulong n 0
+ms = div sub monons t0 1000000
+if eq ot_x5_ztn 5
+if gt ms ot_x5_ztdec 4
+ot_x5_ztime ms
+ret
+end
+end
 if ot_x5_zteq 2 ot_x5_wK
 if eq r false
 ot_x5_zifail ot_x5_ar ot_x5_m3
@@ -291,6 +301,21 @@ ret
 end
 end
 ot_x5_zipass
+end
+
+note ot_x5_ztime: report a P case over its time bound
+fn ot_x5_ztime ms long to void
+put ot_x5_zik 69 add get ot_x5_zik 69 1
+ot_x5_ziw ot_x5_zsF
+ot_x5_ziw ot_x5_ar
+ot_x5_ziw ot_x5_zsL
+ot_x5_ziu get ot_x5_zik 70
+ot_x5_ziw ot_x5_zsS
+ot_x5_zitw 1
+ot_x5_ziw ot_x5_zsC
+ot_x5_ziw ot_x5_mB
+ot_x5_zil ms
+ot_x5_ziw ot_x5_zsN
 end
 
 note ot_x5_zflip: the leaf in b[0 .. n) with byte k inverted, then the issuer file, then a check

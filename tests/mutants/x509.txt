@@ -9,3 +9,7 @@ root_store_optional_self_signed|src/x509.om|if lt x get ot_x5_st 0|if or lt x ge
 ignore_name_constraints|src/x509.om|if eq ot_x5_ncok r lf false|if eq r add r 1
 skip_key_identifier_match|src/x509.om|if or eq a 0 eq b 0|if eq a a
 accept_generalizedtime_before_2050|src/x509.om|if and eq ot_der_tg 24 lt v 2524608000|if eq v add v 1
+skip_wildcard_excluded_below|src/x509.om|if ot_x5_ncwb a j v l|if eq v add v 1
+skip_duplicate_extension|src/x509.om|ret ot_x5_nodup|ret true
+accept_nonminimal_ku_bits|src/x509.om|if eq and shr get ot_der_m add o sub n 1 u 1 0|if eq n add n 1
+accept_empty_subject_public_key|src/pkv.om|if lt ot_der_vl 2|if eq ot_der_vl add ot_der_vl 1

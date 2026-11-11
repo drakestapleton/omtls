@@ -97,10 +97,24 @@ C leaf_eku_client_only 6 1798761600 mail.test storeR.pem lClient.der intR.der
 C leaf_ku_no_digital_signature 6 1798761600 mail.test storeR.pem lKUenc.der intR.der
 C nc_excluded 6 1798761600 mail.test storeR.pem lViaNCx.der intNCx.der
 C nc_permitted_elsewhere 6 1798761600 mail.test storeR.pem lViaNCp.der intNCp.der
+C nc_wildcard_host_excluded 6 1798761600 secret.wild.test storeR.pem lViaNCxw.der intNCxw.der
+C nc_wildcard_san_under_excluded 6 1798761600 a.wild.test storeR.pem lViaNCxw.der intNCxw.der
+C nc_wildcard_excluded_elsewhere 0 1798761600 a.wild.test storeR.pem lViaNCxo.der intNCxo.der
 C nc_ip_critical_unsupported 7 1798761600 mail.test storeR.pem lViaNCip.der intNCip.der
 C unknown_critical_ext 7 1798761600 mail.test storeR.pem lCrit.der intR.der
 C sha1_intermediate 8 1798761600 mail.test storeR.pem lViaSha1.der intSha1.der
 C rsa1024_leaf 8 1798761600 mail.test storeR.pem lR1024.der intR.der
+C ec_intermediate_compressed_point 8 1798761600 mail.test storeE.pem lViaEc.der intEc.der
+C ec_intermediate_empty_point 1 1798761600 mail.test storeE.pem lE.der intEzero.der
+C ku_nonminimal_unused_bits 1 1798761600 mail.test storeR.pem lRkupad.der intR.der
+#
+# --- parse-only cases (P <name> OK|BAD <cert> [<max_ms>]); the alarm certificates are about 1 MiB with
+# 58942 distinct tiny extensions (and the same with the last OID equal to the first): the duplicate check
+# must stay fast (sorted, not pairwise): 500 ms bound; measured 10..23 ms on the Spark (2026-11-11)
+P ec_empty_point BAD intEzero.der
+P ku_nonminimal_unused_bits BAD lRkupad.der
+P alarm_ext_distinct OK alarm_ext.der 500
+P alarm_ext_duplicate BAD alarm_ext_dup.der 500
 #
 # --- robustness (Z <name> <now> <host> <bundle> <leaf> <issuer>)
 Z flip_rsa_leaf 1798761600 mail.test storeR.pem lR.der intR.der

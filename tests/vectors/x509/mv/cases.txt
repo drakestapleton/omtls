@@ -16,9 +16,7 @@
 # CHANGED leaf_too_big (omega-mv X509_ERR_MALFORMED, omtls 0): no fixed certificate size cap in omtls (the store is the only bound)
 # CHANGED name_constraints_noncritical (omega-mv X509_ERR_NAME_CONSTRAINTS, omtls 0): omtls implements dNSName nameConstraints and the name is permitted
 # CHANGED rsa_6144_leaf (omega-mv X509_ERR_WEAK_KEY, omtls 0): RSA moduli are accepted up to the 16384-bit limit of src/bn.om (no 4096-bit policy cap)
-# CHANGED rsa_e_2_32_plus_1_leaf (omega-mv X509_ERR_WEAK_KEY, omtls 0): any odd public exponent >= 3 is accepted (CONTRACT ot_rsa_key; no 2^32 cap)
 # CHANGED rsa_6144_intermediate (omega-mv X509_ERR_WEAK_KEY, omtls 0): RSA moduli are accepted up to the 16384-bit limit of src/bn.om
-# CHANGED rsa_e_2_32_plus_1_intermediate (omega-mv X509_ERR_WEAK_KEY, omtls 0): any odd public exponent >= 3 is accepted (CONTRACT ot_rsa_key)
 # CHANGED cv_rsa_6144 (omega-mv X509_ERR_WEAK_KEY, omtls OK): RSA moduli are accepted up to the 16384-bit limit of src/bn.om; the signature verifies
 # EXCLUDED unknown_critical_ext (omega-mv X509_ERR_CRITICAL_EXT): an unknown critical extension parses; it is refused at validation (code 7), covered by C lines
 # CHANGED ku_keycertsign_leaf (omega-mv X509_ERR_KEY_USAGE, omtls 0): not an omtls rule (the leaf needs digitalSignature when keyUsage is present; keyCertSign is not refused)
@@ -139,11 +137,11 @@ C mv_name_constraints_noncritical_violated 6 1792972800 www.other.test crafted/s
 C mv_rsa_4096_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lX4096.der
 C mv_rsa_e3_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lXe3.der
 C mv_rsa_6144_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lX6144.der
-C mv_rsa_e_2_32_plus_1_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lXe32.der
+C mv_rsa_e_2_32_plus_1_leaf 8 1792972800 www.example.test crafted/storeX.pem crafted/lXe32.der
 C mv_rsa_e_even_leaf 8 1792972800 www.example.test crafted/storeX.pem crafted/lXeven.der
 C mv_rsa_e_1_leaf 8 1792972800 www.example.test crafted/storeX.pem crafted/lXe1.der
 C mv_rsa_6144_intermediate 0 1792972800 www.example.test crafted/storeX.pem crafted/lViaX6144.der crafted/intX6144.der
-C mv_rsa_e_2_32_plus_1_intermediate 0 1792972800 www.example.test crafted/storeX.pem crafted/lViaXe32.der crafted/intXe32.der
+C mv_rsa_e_2_32_plus_1_intermediate 8 1792972800 www.example.test crafted/storeX.pem crafted/lViaXe32.der crafted/intXe32.der
 V mv_cv_rsa_6144 OK 2052 crafted/lX6144.der pki/cv.msg crafted/cv_x6144.sig
 V mv_cv_rsa_e_2_32_plus_1 BAD 2052 crafted/lXe32.der pki/cv.msg crafted/cv_x6144.sig
 C mv_san_bare_star 2 1792972800 www.example.test crafted/storeX.pem crafted/lXsanStar.der
