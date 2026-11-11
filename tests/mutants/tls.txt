@@ -8,7 +8,7 @@ tls-accept-unsolicited-extension|src/tls.om|if ne get ot_tl_offx t 1|if false
 tls-accept-hello-retry|src/tls.om|if ot_tl_ishrr|if false
 tls-accept-plaintext-after-keys|src/tls.om|if ne t 23|if false
 tls-accept-renegotiation|src/tls.om|ret -21|ret 0
-tls-skip-session-id-echo|src/tls.om|if ne sl get ot_tl_v OT_TL_SIDN|if false
+tls-skip-session-id-echo|src/tls.om|if ne get ot_tl_hm add 35 i get ot_tl_sid i|if false
 tls-nonce-without-sequence|src/tls.om|put kn add 36 i xor get kn add 36 i b|put kn add 36 i get kn add 36 i
 tls-eof-without-close-notify-is-end|src/tls.om|if eq get ot_tl_v OT_TL_ST OT_TL_PEERCLOSED|if true
 tls-accept-pkcs1-in-certificate-verify|src/tls.om|if not ot_tl_cvscheme sch|if false
