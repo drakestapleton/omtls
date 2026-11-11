@@ -1,0 +1,7 @@
+note How this repository moves to a new omega-mv pin, read by the landing tools' pin-follow.sh when omega-mv
+note lands a new seed/out/omc. PIN stays the only place the pin is written; the follower rewrites PIN, builds, commits,
+note and lands only when the gate below passes on a fresh clone (README "How to build and check it"). OMC is the
+note compiler PIN names; it is copied to ./omc (ignored) as the README asks.
+build cp "$OMC" omc && mkdir -p build && ./omc < tools/boot.om > build/boot && chmod 755 build/boot && build/boot omtls
+artefact build/omtls
+gate gate cp "$OMC" omc && mkdir -p build && ./omc < tools/boot.om > build/boot && chmod 755 build/boot && build/boot gate && build/gate
