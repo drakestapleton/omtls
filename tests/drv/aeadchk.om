@@ -1,0 +1,97 @@
+note omtls AEAD test helper (both AEADs): seal and open known answers plus derived negative checks.
+note Buffers: aad, pt, ct (ciphertext || tag) in sized 65536-byte arrays; f (ulong 8): 0 aad length, 1 pt length,
+note 2 ct length (with the tag), 3 1 when the case is expected valid, 4 1 for the derived checks too.
+note A valid case: seal(pt) == ct, open(ct) is true and gives pt; with derived checks also each of 16 one-bit tag
+note flips, an AAD flip, a ciphertext flip, a 15-byte tag (buffer one byte short), a 15-byte buffer: open false
+note with the buffer zeroed. An invalid case: open is false and the buffer is all zero.
+fn ot_sye_z b view uchar * to bool
+acc = ulong 0
+for i ulong len b
+acc = or acc ulong get b i
+end
+ret eq acc 0
+end
+fn ot_sye_cp a view uchar * b edit uchar * n ulong to void
+for i ulong n
+put b i get a i
+end
+end
+fn ot_sye_open alg ulong kn view uchar 44 aad view uchar 65536 buf edit uchar 65552 n ulong an ulong to bool
+ret ot_ae_open alg kn view part aad 0 an part buf 0 n
+end
+fn ot_sye_seal alg ulong kn view uchar 44 aad view uchar 65536 buf edit uchar 65552 n ulong an ulong to void
+ot_ae_seal alg kn view part aad 0 an part buf 0 n
+end
+note open(buf[0..n]) must refuse and leave buf[0..n] zero.
+fn ot_sye_no alg ulong kn view uchar 44 aad view uchar 65536 buf edit uchar 65552 n ulong an ulong to bool
+if ot_sye_open alg kn aad buf n an
+ret false
+end
+ret ot_sye_z view part buf 0 n
+end
+fn ot_sye_run alg ulong kn view uchar 44 aad edit uchar 65536 pt view uchar 65536 ct view uchar 65536 f view ulong 8 to bool
+buf = new uchar 65552 0
+cn = get f 2
+if or lt cn 16 gt cn 65552
+ret and eq get f 3 0 lt cn 16
+end
+ot_sye_cp ct buf cn
+if eq get f 3 0
+ret ot_sye_no alg kn aad buf cn get f 0
+end
+if ne add get f 1 16 cn
+ret false
+end
+if not ot_sye_open alg kn aad buf cn get f 0
+ret false
+end
+if not ot_sy_eq buf pt get f 1
+ret false
+end
+ot_sye_cp pt buf get f 1
+ot_sye_seal alg kn aad buf cn get f 0
+if not ot_sy_eq buf ct cn
+ret false
+end
+if eq get f 4 0
+ret true
+end
+ret ot_sye_neg alg kn aad ct f
+end
+fn ot_sye_neg alg ulong kn view uchar 44 aad edit uchar 65536 ct view uchar 65536 f view ulong 8 to bool
+buf = new uchar 65552 0
+an = get f 0
+cn = get f 2
+for j ulong 16
+ot_sye_cp ct buf cn
+q = add sub cn 16 j
+bit = shl uchar 1 uchar and j 7
+v = xor get buf q bit
+put buf q v
+if not ot_sye_no alg kn aad buf cn an
+ret false
+end
+end
+if gt an 0
+put aad 0 xor get aad 0 1
+ot_sye_cp ct buf cn
+ok = ot_sye_no alg kn aad buf cn an
+put aad 0 xor get aad 0 1
+if not ok
+ret false
+end
+end
+if gt cn 16
+ot_sye_cp ct buf cn
+put buf 0 xor get buf 0 128
+if not ot_sye_no alg kn aad buf cn an
+ret false
+end
+end
+ot_sye_cp ct buf cn
+if not ot_sye_no alg kn aad buf sub cn 1 an
+ret false
+end
+ot_sye_cp ct buf 15
+ret ot_sye_no alg kn aad buf 15 an
+end

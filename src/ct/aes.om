@@ -1,0 +1,384 @@
+note omtls AES-128/256 encryption constant-time core (FIPS 197), bitsliced S-box, and the GHASH multiply
+note (NIST SP 800-38D 6.3). Every loop unrolled, every index a constant, no branch, no table lookup.
+note State s (ulong 64): four 16-byte blocks, block q byte r + 4c at 16q + r + 4c, one byte value per word.
+note S-box: the 64 bytes become 8 bit-planes (plane j bit i = bit j of byte i) in slot 0 of the plane scratch w
+note (ulong 64: slot q = words 8q .. 8q+7; slot 7 is the multiplier's scratch). The GF(2^8) inverse is x^254
+note (0 -> 0): x2 = x x, x3 = x2 x, x6 = x3 x3, x12 = x6 x6, x15 = x12 x3, x30, x60, x120, x240 by squaring,
+note x252 = x240 x12, x254 = x252 x2; then the FIPS 197 5.1.1 affine map and back to bytes.
+note A product is shift-and-add over the planes: slot 7 holds A x^i (xtime on planes: x^8 = x^4 + x^3 + x + 1),
+note added into D under the plane mask b_i. Each fixed (A, B, D) is its own function so indices stay constants
+note (a slot passed as an argument would be a run-time index).
+note wolfram: 1/(x^6 + x^4 + x + 1) mod (x^8 + x^4 + x^3 + x + 1) over GF(2) = 0xca (FIPS 197 4.4 example).
+fn ot_aes_pk s view ulong 64 w edit ulong 64 to void
+for j ulong 8 unroll
+a = ulong 0
+for i ulong 64 unroll
+a = or a shl and shr get s i j 1 i
+end
+put w j a
+end
+end
+note Slot 7 times x on planes: (a0..a7) -> (a7, a0^a7, a1, a2^a7, a3^a7, a4, a5, a6).
+fn ot_aes_x7 w edit ulong 64 to void
+a3 = get w 59
+a7 = get w 63
+put w 63 get w 62
+put w 62 get w 61
+put w 61 get w 60
+put w 60 xor a3 a7
+put w 59 xor get w 58 a7
+put w 58 get w 57
+put w 57 xor get w 56 a7
+put w 56 a7
+end
+fn ot_aes_m001 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 0 k
+put w add 8 k 0
+end
+for i ulong 8 unroll
+c = get w add 0 i
+for k ulong 8 unroll
+put w add 8 k xor get w add 8 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m102 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 8 k
+put w add 16 k 0
+end
+for i ulong 8 unroll
+c = get w add 0 i
+for k ulong 8 unroll
+put w add 16 k xor get w add 16 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m223 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 16 k
+put w add 24 k 0
+end
+for i ulong 8 unroll
+c = get w add 16 i
+for k ulong 8 unroll
+put w add 24 k xor get w add 24 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m334 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 24 k
+put w add 32 k 0
+end
+for i ulong 8 unroll
+c = get w add 24 i
+for k ulong 8 unroll
+put w add 32 k xor get w add 32 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m425 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 32 k
+put w add 40 k 0
+end
+for i ulong 8 unroll
+c = get w add 16 i
+for k ulong 8 unroll
+put w add 40 k xor get w add 40 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m556 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 40 k
+put w add 48 k 0
+end
+for i ulong 8 unroll
+c = get w add 40 i
+for k ulong 8 unroll
+put w add 48 k xor get w add 48 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m663 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 48 k
+put w add 24 k 0
+end
+for i ulong 8 unroll
+c = get w add 48 i
+for k ulong 8 unroll
+put w add 24 k xor get w add 24 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m336 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 24 k
+put w add 48 k 0
+end
+for i ulong 8 unroll
+c = get w add 24 i
+for k ulong 8 unroll
+put w add 48 k xor get w add 48 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m346 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 24 k
+put w add 48 k 0
+end
+for i ulong 8 unroll
+c = get w add 32 i
+for k ulong 8 unroll
+put w add 48 k xor get w add 48 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+fn ot_aes_m610 w edit ulong 64 to void
+for k ulong 8 unroll
+put w add 56 k get w add 48 k
+put w add 0 k 0
+end
+for i ulong 8 unroll
+c = get w add 8 i
+for k ulong 8 unroll
+put w add 0 k xor get w add 0 k and get w add 56 k c
+end
+ot_aes_x7 w
+end
+end
+note FIPS 197 5.1.1 affine map of slot 0 into slot 1: b_k ^ b_(k+4) ^ b_(k+5) ^ b_(k+6) ^ b_(k+7) ^ (bit k of 0x63,
+note as an all-ones plane), then the planes of slot 1 back to the 64 bytes of s.
+fn ot_aes_af s edit ulong 64 w edit ulong 64 to void
+for k ulong 8 unroll
+v = xor xor get w k get w and add k 4 7 get w and add k 5 7
+v = xor xor v get w and add k 6 7 get w and add k 7 7
+put w add 8 k xor v neg and shr 99 k 1
+end
+for i ulong 64 unroll
+a = ulong 0
+for j ulong 8 unroll
+a = or a shl and shr get w add 8 j i 1 j
+end
+put s i a
+end
+end
+note SubBytes on all 64 bytes of s.
+fn ot_aes_sb s edit ulong 64 w edit ulong 64 to void
+ot_aes_pk s w
+ot_aes_m001 w
+ot_aes_m102 w
+ot_aes_m223 w
+ot_aes_m334 w
+ot_aes_m425 w
+ot_aes_m556 w
+ot_aes_m663 w
+ot_aes_m336 w
+ot_aes_m663 w
+ot_aes_m346 w
+ot_aes_m610 w
+ot_aes_af s w
+end
+note ShiftRows (FIPS 197 5.1.2): row r of each block rotated left by r columns.
+fn ot_aes_sr s edit ulong 64 to void
+for q ulong 4 unroll
+t = get s add mul q 16 1
+put s add mul q 16 1 get s add mul q 16 5
+put s add mul q 16 5 get s add mul q 16 9
+put s add mul q 16 9 get s add mul q 16 13
+put s add mul q 16 13 t
+t = get s add mul q 16 2
+put s add mul q 16 2 get s add mul q 16 10
+put s add mul q 16 10 t
+t = get s add mul q 16 6
+put s add mul q 16 6 get s add mul q 16 14
+put s add mul q 16 14 t
+t = get s add mul q 16 15
+put s add mul q 16 15 get s add mul q 16 11
+put s add mul q 16 11 get s add mul q 16 7
+put s add mul q 16 7 get s add mul q 16 3
+put s add mul q 16 3 t
+end
+end
+note xtime (FIPS 197 4.2.1): a * x mod p for a byte a in a ulong, the reduction selected by a mask.
+fn ot_aes_xt a ulong to ulong inline
+ret xor and shl a 1 255 and 27 neg shr a 7
+end
+note MixColumns (FIPS 197 5.1.3): b_r = a_r ^ t ^ xtime(a_r ^ a_(r+1)), t = a0 ^ a1 ^ a2 ^ a3.
+fn ot_aes_mc s edit ulong 64 to void
+for q ulong 4 unroll
+for c ulong 4 unroll
+a0 = get s add mul q 16 mul c 4
+a1 = get s add add mul q 16 mul c 4 1
+a2 = get s add add mul q 16 mul c 4 2
+a3 = get s add add mul q 16 mul c 4 3
+t = xor xor xor a0 a1 a2 a3
+put s add mul q 16 mul c 4 xor xor a0 t ot_aes_xt xor a0 a1
+put s add add mul q 16 mul c 4 1 xor xor a1 t ot_aes_xt xor a1 a2
+put s add add mul q 16 mul c 4 2 xor xor a2 t ot_aes_xt xor a2 a3
+put s add add mul q 16 mul c 4 3 xor xor a3 t ot_aes_xt xor a3 a0
+end
+end
+end
+note AES encryption of the 4 blocks of s with the round keys rk (16 bytes per round, 10 rounds).
+fn ot_aes_e128 rk view ulong 240 s edit ulong 64 w edit ulong 64 to void
+for q ulong 4 unroll
+for i ulong 16 unroll
+put s add mul q 16 i xor get s add mul q 16 i get rk i
+end
+end
+for r ulong 9 unroll
+ot_aes_sb s w
+ot_aes_sr s
+ot_aes_mc s
+for q ulong 4 unroll
+for i ulong 16 unroll
+put s add mul q 16 i xor get s add mul q 16 i get rk add mul add r 1 16 i
+end
+end
+end
+ot_aes_sb s w
+ot_aes_sr s
+for q ulong 4 unroll
+for i ulong 16 unroll
+put s add mul q 16 i xor get s add mul q 16 i get rk add 160 i
+end
+end
+end
+note AES encryption of the 4 blocks of s with the round keys rk (16 bytes per round, 14 rounds).
+fn ot_aes_e256 rk view ulong 240 s edit ulong 64 w edit ulong 64 to void
+for q ulong 4 unroll
+for i ulong 16 unroll
+put s add mul q 16 i xor get s add mul q 16 i get rk i
+end
+end
+for r ulong 13 unroll
+ot_aes_sb s w
+ot_aes_sr s
+ot_aes_mc s
+for q ulong 4 unroll
+for i ulong 16 unroll
+put s add mul q 16 i xor get s add mul q 16 i get rk add mul add r 1 16 i
+end
+end
+end
+ot_aes_sb s w
+ot_aes_sr s
+for q ulong 4 unroll
+for i ulong 16 unroll
+put s add mul q 16 i xor get s add mul q 16 i get rk add 224 i
+end
+end
+end
+note Rcon (FIPS 197 5.2) for round r = 0..9: x^r = 01 02 04 08 10 20 40 80 1b 36, as xor xor and shl 1 r 255 mul 27 and shr r 3 xor and r 1 1 mul 54 and shr r 3 and r 1.
+note Key expansion (FIPS 197 5.2): rk bytes 4i .. 4i+3 hold word w_i; SubWord through the bitsliced S-box on lanes
+note 0..3 of s. AES-128: Nk = 4, 44 words.
+fn ot_aes_k128 k view uchar 32 rk edit ulong 240 s edit ulong 64 w edit ulong 64 to void
+for i ulong 16 unroll
+put rk i ulong get k i
+end
+for r ulong 10 unroll
+for b ulong 4 unroll
+put s b get rk add add mul r 16 12 and add b 1 3
+end
+ot_aes_sb s w
+put s 0 xor get s 0 xor xor and shl 1 r 255 mul 27 and shr r 3 xor and r 1 1 mul 54 and shr r 3 and r 1
+for b ulong 4 unroll
+put rk add add mul r 16 16 b xor get rk add mul r 16 b get s b
+end
+for j ulong 3 unroll
+for b ulong 4 unroll
+put rk add add mul r 16 add 20 mul j 4 b xor get rk add add mul r 16 add 4 mul j 4 b get rk add add mul r 16 add 16 mul j 4 b
+end
+end
+end
+end
+note AES-256: Nk = 8, 60 words. Rounds r = 0..5 make words 8r+8 .. 8r+15 (word 8r+12 is SubWord only); the
+note last 4 words 56..59 follow with Rcon 0x40.
+fn ot_aes_k256 k view uchar 32 rk edit ulong 240 s edit ulong 64 w edit ulong 64 to void
+for i ulong 32 unroll
+put rk i ulong get k i
+end
+for r ulong 6 unroll
+for b ulong 4 unroll
+put s b get rk add add mul r 32 28 and add b 1 3
+end
+ot_aes_sb s w
+put s 0 xor get s 0 xor xor and shl 1 r 255 mul 27 and shr r 3 xor and r 1 1 mul 54 and shr r 3 and r 1
+for b ulong 4 unroll
+put rk add add mul r 32 32 b xor get rk add mul r 32 b get s b
+end
+for j ulong 3 unroll
+for b ulong 4 unroll
+put rk add add mul r 32 add 36 mul j 4 b xor get rk add add mul r 32 add 4 mul j 4 b get rk add add mul r 32 add 32 mul j 4 b
+end
+end
+for b ulong 4 unroll
+put s b get rk add add mul r 32 44 b
+end
+ot_aes_sb s w
+for b ulong 4 unroll
+put rk add add mul r 32 48 b xor get rk add add mul r 32 16 b get s b
+end
+for j ulong 3 unroll
+for b ulong 4 unroll
+put rk add add mul r 32 add 52 mul j 4 b xor get rk add add mul r 32 add 20 mul j 4 b get rk add add mul r 32 add 48 mul j 4 b
+end
+end
+end
+for b ulong 4 unroll
+put s b get rk add 220 and add b 1 3
+end
+ot_aes_sb s w
+put s 0 xor get s 0 64
+for b ulong 4 unroll
+put rk add 224 b xor get rk add 192 b get s b
+end
+for j ulong 3 unroll
+for b ulong 4 unroll
+put rk add add 228 mul j 4 b xor get rk add add 196 mul j 4 b get rk add add 224 mul j 4 b
+end
+end
+end
+note GHASH multiply (SP 800-38D 6.3, Algorithm 1): x = x * h in GF(2^128), x and h as two big-endian halves
+note (word 0 holds bits 0..63, bit 0 the most significant). Each of the 128 steps selects by mask, no branch.
+fn ot_gcm_mul x edit ulong 2 h view ulong 2 to void
+v0 = get h 0
+v1 = get h 1
+z0 = ulong 0
+z1 = ulong 0
+a = get x 0
+for i ulong 64 unroll
+m = neg and shr a sub 63 i 1
+z0 = xor z0 and v0 m
+z1 = xor z1 and v1 m
+r = neg and v1 1
+v1 = or shr v1 1 shl v0 63
+v0 = xor shr v0 1 and r 0xe100000000000000
+end
+a = get x 1
+for i ulong 64 unroll
+m = neg and shr a sub 63 i 1
+z0 = xor z0 and v0 m
+z1 = xor z1 and v1 m
+r = neg and v1 1
+v1 = or shr v1 1 shl v0 63
+v0 = xor shr v0 1 and r 0xe100000000000000
+end
+put x 0 z0
+put x 1 z1
+end

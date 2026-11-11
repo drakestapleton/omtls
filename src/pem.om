@@ -1,0 +1,111 @@
+note SPDX-License-Identifier: Apache-2.0
+note pem.om (ot_pem_): RFC 7468 CERTIFICATE blocks in the store ot_der_m.
+note A block is a line that starts "-----BEGIN CERTIFICATE-----" (then optional spaces or tabs, then
+note the line end), a base64 body (ot_b64_dec rules: whitespace and line breaks allowed, nothing
+note else, so RFC 1421 headers are refused), and a line that starts "-----END CERTIFICATE-----".
+note Text between blocks is skipped (RFC 7468 section 2 explanatory text) unless a line starts with
+note "-----BEGIN " and another label: such a block is a refusal, as is a body without its END line.
+note Unit order: src/der.om must come earlier in the unit (a global is declared before its first use).
+text ot_pem_tb "-----BEGIN "
+text ot_pem_te "-----END "
+text ot_pem_tc "CERTIFICATE-----"
+note ot_pem_r: the last block found: 0 body start, 1 body end, 2 offset after the END line
+global ot_pem_r ulong 3
+
+note ot_pem_is: the store bytes at p (inside [p, e)) start with t
+fn ot_pem_is p ulong e ulong t view uchar * to bool
+n = len t
+if gt n sub e p
+ret false
+end
+for i ulong n bound 16777216
+if ne get ot_der_m add p i get t i
+ret false
+end
+end
+ret true
+end
+
+note ot_pem_eol: offset after the line end that follows p, allowing spaces and tabs before it;
+note e when the input ends first; 18446744073709551615 when another byte comes first
+fn ot_pem_eol p ulong e ulong to ulong
+i = p
+while lt i e bound 16777216
+c = get ot_der_m i
+if eq c 10
+ret add i 1
+end
+if eq c 13
+if lt add i 1 e
+if eq get ot_der_m add i 1 10
+ret add i 2
+end
+end
+ret 18446744073709551615
+end
+if and ne c 32 ne c 9
+ret 18446744073709551615
+end
+i = add i 1
+end
+ret e
+end
+
+note ot_pem_nl: offset of the start of the next line after p, or e
+fn ot_pem_nl p ulong e ulong to ulong
+i = p
+while lt i e bound 16777216
+if eq get ot_der_m i 10
+ret add i 1
+end
+i = add i 1
+end
+ret e
+end
+
+note ot_pem_next: from line start p, find the next block in [p, e). 1 found (ot_pem_r set),
+note 0 no further block, -1 malformed (other label, bad BEGIN or END line, or no END line)
+fn ot_pem_next p ulong e ulong to long
+i = p
+while lt i e bound 16777216
+if ot_pem_is i e ot_pem_tb
+j = add i len ot_pem_tb
+if eq ot_pem_is j e ot_pem_tc false
+ret -1
+end
+b = ot_pem_eol add j len ot_pem_tc e
+if eq b 18446744073709551615
+ret -1
+end
+ret ot_pem_body b e
+end
+i = ot_pem_nl i e
+end
+ret 0
+end
+
+note ot_pem_body: body from b; the END line must start a line before e
+fn ot_pem_body b ulong e ulong to long
+i = b
+while lt i e bound 16777216
+if ot_pem_is i e ot_pem_te
+j = add i len ot_pem_te
+if eq ot_pem_is j e ot_pem_tc false
+ret -1
+end
+f = ot_pem_eol add j len ot_pem_tc e
+if eq f 18446744073709551615
+ret -1
+end
+put ot_pem_r 0 b
+put ot_pem_r 1 i
+put ot_pem_r 2 f
+ret 1
+end
+if ot_pem_is i e ot_pem_tb
+ret -1
+end
+i = ot_pem_nl i e
+end
+ret -1
+end

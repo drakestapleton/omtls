@@ -1,0 +1,242 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/speed.om: handshakes per second and bulk throughput of the client.
+note usage: build/drv_speed FIXTURE-DIR hs N SUITE [PORT]     N full handshakes (SUITE 4865 or 4867)
+note        build/drv_speed FIXTURE-DIR bulk MIB SUITE [PORT]  one connection, MIB MiB of application data sent
+note Without PORT the peer is the test server (tests/srv/tlssrv.om) forked on a private loopback port, so the time
+note includes the server's work on the same machine; with PORT the peer is an external server on 127.0.0.1 (for
+note example `openssl s_server`) presenting a mail.test certificate from FIXTURE-DIR's root.
+note Prints one line: "SPEED hs suite=S n=N ns=T per_second=R" or "SPEED bulk suite=S bytes=B ns=T mib_per_second=R"
+global sp_v ulong 16
+global sp_dir uchar 4096
+text sp_host "mail.test"
+text sp_via "127.0.0.1"
+text sp_none ""
+text sp_root "/root.pem"
+text sp_key "/leaf-key.txt"
+text sp_good "/leaf-good.der"
+text sp_l1 "SPEED hs suite="
+text sp_l2 "SPEED bulk suite="
+text sp_n " n="
+text sp_b " bytes="
+text sp_ns " ns="
+text sp_ps " per_second="
+text sp_mps " mib_per_second_x1000="
+text sp_nl "\n"
+text sp_fail "SPEED FAIL error="
+
+fn sp_say t view uchar * to void
+k = write 1 t 0 len t
+end
+fn sp_num n ulong to void
+d = new uchar 24 0
+v = n
+i = ulong 24
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+k = write 1 d i sub 24 i
+end
+fn sp_arg i ulong b edit uchar 4096 to ulong
+if ge i ulong argcnt
+ret 0
+end
+k = argread i b 0 4096
+if lt k 0
+ret 0
+end
+ret ulong k
+end
+fn sp_argnum i ulong to ulong
+b = new uchar 4096 0
+n = sp_arg i b
+v = ulong 0
+for j ulong n
+c = get b j
+if or lt c 48 gt c 57
+ret 0
+end
+v = add mul v 10 ulong sub c 48
+end
+ret v
+end
+fn sp_path p edit uchar 4096 t view uchar * to ulong
+n = get sp_v 0
+for i ulong n
+put p i get sp_dir i
+end
+for i ulong len t
+put p add n i get t i
+end
+ret add n len t
+end
+fn sp_listen pa edit ulong 1 to long
+sa = new uchar 16 0
+rnd = new uchar 2 0
+for tries ulong 50
+k = random rnd 0 2 0
+pt = add 40000 rem or shl ulong get rnd 0 8 ulong get rnd 1 20000
+put sa 0 2
+put sa 2 uchar shr pt 8
+put sa 3 uchar and pt 255
+put sa 4 127
+put sa 7 1
+fd = socknew 2 524289 0
+b = bind int fd sa 0 16
+if eq b 0
+if eq listen int fd 64 0
+put pa 0 pt
+ret fd
+end
+end
+z = fclose int fd
+end
+ret -1
+end
+note the forked server: `count` connections; for bulk it reads until close_notify
+fn sp_server lfd int count ulong suite ulong to void
+p = new uchar 4096 0
+q = new uchar 4096 0
+n = sp_path p sp_good
+m = sp_path q sp_key
+if not ot_ts_load part p 0 n part q 0 m
+exit 90
+end
+ot_ts_mode 0 suite 0
+b = new uchar 65536 0
+for i ulong count
+fd = accept lfd 0
+if lt fd 0
+exit 91
+end
+c = ot_ts_accept int fd
+if eq c 0
+while true bound 9223372036854775807
+r = ot_tl_read b
+if le r 0
+break
+end
+end
+ot_tl_close
+else
+z = fclose int fd
+end
+end
+exit 0
+end
+fn sp_hs n ulong port ulong to bool
+t0 = monons
+for i ulong n
+c = ot_tl_connect sp_host port sp_none
+if ne c 0
+sp_say sp_fail
+sp_num ulong c
+sp_say sp_nl
+ret false
+end
+ot_tl_close
+end
+t = ulong sub monons t0
+sp_say sp_l1
+sp_num ot_tl_suite
+sp_say sp_n
+sp_num n
+sp_say sp_ns
+sp_num t
+sp_say sp_ps
+sp_num div mul n 1000000000 t
+sp_say sp_nl
+ret true
+end
+fn sp_bulk mib ulong port ulong to bool
+b = new uchar 1048576 7
+c = ot_tl_connect sp_host port sp_none
+if ne c 0
+sp_say sp_fail
+sp_num ulong c
+sp_say sp_nl
+ret false
+end
+t0 = monons
+for i ulong mib
+if not ot_tl_write b
+sp_say sp_fail
+sp_num ulong ot_tl_err
+sp_say sp_nl
+ret false
+end
+end
+ot_tl_close
+t = ulong sub monons t0
+sp_say sp_l2
+sp_num ot_tl_suite
+sp_say sp_b
+sp_num mul mib 1048576
+sp_say sp_ns
+sp_num t
+sp_say sp_mps
+sp_num div mul mib 1000000000000 t
+sp_say sp_nl
+ret true
+end
+fn sp_setup to bool
+p = new uchar 4096 0
+n = sp_path p sp_root
+if le ot_tl_roots part p 0 n 0
+ret false
+end
+ret ot_tl_via sp_via
+end
+fn main to int
+k = argread 1 sp_dir 0 4000
+if le k 0
+ret 2
+end
+put sp_v 0 ulong k
+mb = new uchar 4096 0
+ml = sp_arg 2 mb
+hs = and eq ml 2 eq get mb 0 104
+n = sp_argnum 3
+suite = sp_argnum 4
+port = sp_argnum 5
+if not sp_setup
+ret 2
+end
+ot_tl_deadline 60000000000
+pid = long 0
+pa = new ulong 1 0
+wb = new uchar 4 0
+if eq port 0
+lfd = sp_listen pa
+if lt lfd 0
+ret 3
+end
+port = get pa 0
+cnt = ulong 1
+if hs
+cnt = n
+end
+pid = fork
+if eq pid 0
+sp_server int lfd cnt suite
+end
+z = fclose int lfd
+end
+ok = false
+if hs
+ok = sp_hs n port
+else
+ok = sp_bulk n port
+end
+if gt pid 0
+w = waitpid int pid wb 0 4 0
+end
+if ok
+ret 0
+end
+ret 1
+end

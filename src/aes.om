@@ -1,0 +1,26 @@
+note omtls AES driver layer: one-block AES-128 / AES-256 encryption (FIPS 197) through the bitsliced CT core.
+note is256 false uses key bytes 0..15. The core works on four blocks; lanes 1..3 carry zeros here.
+fn ot_aes_enc1 is256 bool k view uchar 32 in view uchar 16 o edit uchar 16 to void
+rk = new ulong 240 0
+s = new ulong 64 0
+w = new ulong 64 0
+if is256
+ot_aes_k256 k rk s w
+else
+ot_aes_k128 k rk s w
+end
+for i ulong 64 unroll
+put s i 0
+end
+for i ulong 16 unroll
+put s i ulong get in i
+end
+ot_gcm_enc is256 rk s w
+for i ulong 16 unroll
+put o i ot_ct_lo8 get s i
+end
+for i ulong 240
+put rk i 0
+end
+ot_gcm_z64 s w
+end

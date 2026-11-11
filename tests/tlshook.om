@@ -1,0 +1,147 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/tlshook.om: the TEST build's side of the TLS hooks (product builds link src/tlsprod.om instead).
+note A test driver may fix the ClientHello body and the X25519 private key (RFC 8448 replay), fix the clock, pin the
+note expected leaf certificate instead of validating a chain (the RFC 8448 server certificate has no SAN and expired in
+note 2026), and record the four traffic secrets (ot_th_sec, slot 64 * which) and, when asked, print them to stderr as
+note "LABEL secret-hex" lines. With nothing set, the hooks behave exactly as the product's.
+global ot_th_v ulong 16
+global ot_th_ch uchar 2048
+global ot_th_priv uchar 32
+global ot_th_leaf uchar 65536
+global ot_th_rnd uchar 4096
+global ot_th_sec uchar 512
+text ot_th_l1 "CLIENT_HANDSHAKE_TRAFFIC_SECRET "
+text ot_th_l2 "SERVER_HANDSHAKE_TRAFFIC_SECRET "
+text ot_th_l3 "CLIENT_TRAFFIC_SECRET_0 "
+text ot_th_l4 "SERVER_TRAFFIC_SECRET_0 "
+text ot_th_nl "\n"
+text ot_th_hex "0123456789abcdef"
+note ot_th_v: 0 CH length (0 none), 1 now override (0 none), 2 leaf length (0 none), 3 keylog on, 4 fixed random
+note length (0 none), 5 fixed random read position
+fn ot_th_setch b view uchar * priv view uchar 32 to void
+for i ulong len b
+put ot_th_ch i get b i
+end
+for i ulong 32
+put ot_th_priv i get priv i
+end
+put ot_th_v 0 len b
+end
+fn ot_th_setnow t ulong to void
+put ot_th_v 1 t
+end
+fn ot_th_pin d view uchar * to void
+for i ulong len d
+put ot_th_leaf i get d i
+end
+put ot_th_v 2 len d
+end
+fn ot_th_keylog on bool to void
+put ot_th_v 3 0
+if on
+put ot_th_v 3 1
+end
+end
+fn ot_th_fixrandom b view uchar * to void
+for i ulong len b
+put ot_th_rnd i get b i
+end
+put ot_th_v 4 len b
+put ot_th_v 5 0
+end
+
+fn ot_tl_hk_random b edit uchar * to bool
+n = get ot_th_v 4
+if gt n 0
+p = get ot_th_v 5
+for i ulong len b
+put b i get ot_th_rnd rem add p i n
+end
+put ot_th_v 5 rem add p len b n
+ret true
+end
+m = len b
+q = ulong 0
+while lt q m bound 1000000
+k = random b q sub m q 0
+if eq k -4
+continue
+end
+if le k 0
+ret false
+end
+q = add q ulong k
+end
+ret true
+end
+fn ot_tl_hk_ch ch edit uchar 2048 priv edit uchar 32 to ulong
+n = get ot_th_v 0
+if eq n 0
+ret 0
+end
+for i ulong n
+put ch i get ot_th_ch i
+end
+for i ulong 32
+put priv i get ot_th_priv i
+end
+ret n
+end
+note remember whether the first certificate equals the pinned one
+fn ot_tl_hk_leaf d view uchar * to void
+put ot_th_v 6 0
+n = get ot_th_v 2
+if or eq n 0 ne len d n
+ret
+end
+for i ulong n
+if ne get d i get ot_th_leaf i
+ret
+end
+end
+put ot_th_v 6 1
+end
+note with a pinned leaf: 0 when the first certificate was it, else 14 (untrusted); 255 means validate normally
+fn ot_tl_hk_cert to ulong
+if eq get ot_th_v 2 0
+ret 255
+end
+if eq get ot_th_v 6 1
+ret 0
+end
+ret 14
+end
+fn ot_tl_hk_now to long
+t = get ot_th_v 1
+if gt t 0
+ret long t
+end
+ret div realns 1000000000
+end
+fn ot_tl_klog which ulong s view uchar 64 to void
+for i ulong 64
+put ot_th_sec add mul which 64 i get s i
+end
+if eq get ot_th_v 3 0
+ret
+end
+if eq which 1
+k = write 2 ot_th_l1 0 len ot_th_l1
+end
+if eq which 2
+k = write 2 ot_th_l2 0 len ot_th_l2
+end
+if eq which 3
+k = write 2 ot_th_l3 0 len ot_th_l3
+end
+if eq which 4
+k = write 2 ot_th_l4 0 len ot_th_l4
+end
+h = new uchar 64 0
+for i ulong 32
+put h mul i 2 get ot_th_hex ulong shr get s i 4
+put h add mul i 2 1 get ot_th_hex ulong and get s i 15
+end
+k = write 2 h 0 64
+k = write 2 ot_th_nl 0 1
+end

@@ -1,0 +1,2170 @@
+note SPDX-License-Identifier: Apache-2.0
+note tls.om: TLS 1.3 client (RFC 8446), client side only, one connection per process (prefix ot_tl_).
+note Profile: TLS_CHACHA20_POLY1305_SHA256 and TLS_AES_128_GCM_SHA256, X25519 key share, certificate authentication of
+note the server (src/x509.om, src/pkv.om), SNI, optional ALPN (one protocol), KeyUpdate, close_notify, an empty client
+note Certificate when the server asks for one. Not in this slice: TLS 1.2 or lower (refused, never downgraded), PSK,
+note resumption, 0-RTT, HelloRetryRequest (refused), other groups and suites, client certificates.
+note Records (RFC 8446 5): plaintext records at most 2^14 bytes, protected records at most 2^14 + 256 bytes, inner
+note plaintext at most 2^14 + 1 bytes; a larger record is refused with record_overflow before it is read. These are
+note the protocol's own wire boundaries. Handshake messages are reassembled into a 16 MiB global (2^24 - 1 bytes is the
+note largest body the 24-bit length field can carry). One certificate entry is copied into a 1 MiB local array to be
+note handed to the X.509 code; a larger certificate is refused with a defined error (the omc boundaries: globals cannot
+note be passed to functions and local arrays are at most 4 MiB; see the README "Limits" table).
+note Secrets: the handshake secrets live in one local array of ot_tl_hand and are overwritten before it returns; the
+note traffic keys live in the globals below and are overwritten by ot_tl_close and on failure; the dead stack below the
+note caller is zeroed with the OM-2 `scrub` word after the handshake and after every record operation.
+note Error codes (ot_tl_err, ot_tl_why): see ot_tl_why below; every refusal is one of them, never a trap.
+
+const OT_TL_FD ulong 0
+const OT_TL_ST ulong 1
+const OT_TL_SUITE ulong 2
+const OT_TL_AEAD ulong 3
+const OT_TL_KLEN ulong 4
+const OT_TL_RSEQ ulong 5
+const OT_TL_WSEQ ulong 6
+const OT_TL_RENC ulong 7
+const OT_TL_WENC ulong 8
+const OT_TL_ERR ulong 9
+const OT_TL_DL ulong 10
+const OT_TL_PS ulong 11
+const OT_TL_PE ulong 12
+const OT_TL_QS ulong 13
+const OT_TL_QE ulong 14
+const OT_TL_HLEN ulong 15
+const OT_TL_HTYP ulong 16
+const OT_TL_ALERT ulong 17
+const OT_TL_SENT ulong 18
+const OT_TL_HOSTN ulong 19
+const OT_TL_ALPNN ulong 20
+const OT_TL_VIAN ulong 21
+const OT_TL_SIDN ulong 22
+const OT_TL_CCS ulong 23
+const OT_TL_RTYPE ulong 24
+const OT_TL_RLEN ulong 25
+const OT_TL_CREQ ulong 26
+const OT_TL_RSL ulong 27
+const OT_TL_FIRST ulong 28
+const OT_TL_SYS ulong 29
+const OT_TL_SNI ulong 30
+const OT_TL_DLSET ulong 31
+const OT_TL_NOFF ulong 32
+const OT_TL_SCHEME ulong 33
+const OT_TL_X5 ulong 34
+const OT_TL_SVS ulong 35
+const OT_TL_KSP ulong 36
+const OT_TL_KSL ulong 37
+const OT_TL_SHX ulong 38
+const OT_TL_OPDL ulong 39
+note states
+const OT_TL_IDLE ulong 0
+const OT_TL_HS ulong 1
+const OT_TL_OPEN ulong 2
+const OT_TL_PEERCLOSED ulong 3
+const OT_TL_FAILED ulong 4
+const OT_TL_CLOSED ulong 5
+note internal results of the record layer (negative)
+const OT_TL_EOF long -1000
+
+global ot_tl_v ulong 64
+global ot_tl_rk uchar 44
+global ot_tl_wk uchar 44
+global ot_tl_rs uchar 64
+global ot_tl_ws uchar 64
+global ot_tl_hq uchar 32800
+global ot_tl_hm uchar 16777215
+global ot_tl_pend uchar 16400
+global ot_tl_host uchar 256
+global ot_tl_alpn uchar 256
+global ot_tl_viab uchar 64
+global ot_tl_sid uchar 32
+global ot_tl_offx uchar 65536
+global ot_tl_offs ulong 64
+global ot_tl_cr uchar 256
+note the transcript hash through the server Finished (public: both peers compute it from the messages on the wire)
+global ot_tl_thg uchar 32
+
+text ot_tl_t_pfx "tls13 "
+text ot_tl_t_key "key"
+text ot_tl_t_iv "iv"
+text ot_tl_t_fin "finished"
+text ot_tl_t_der "derived"
+text ot_tl_t_chs "c hs traffic"
+text ot_tl_t_shs "s hs traffic"
+text ot_tl_t_cap "c ap traffic"
+text ot_tl_t_sap "s ap traffic"
+text ot_tl_t_upd "traffic upd"
+text ot_tl_t_cv "TLS 1.3, server CertificateVerify"
+text ot_tl_t_empty ""
+
+note ======== small helpers ========
+fn ot_tl_get i ulong to ulong
+ret get ot_tl_v i
+end
+fn ot_tl_set i ulong x ulong to void
+put ot_tl_v i x
+end
+fn ot_tl_fd to int
+ret int get ot_tl_v OT_TL_FD
+end
+note the deadline of the current operation: one absolute deadline per handshake, per ot_tl_read and per ot_tl_write
+note (OPDL, set by ot_tl_opstart), so a stream of empty or ignored records cannot keep an operation alive
+fn ot_tl_until to long
+d = get ot_tl_v OT_TL_OPDL
+if gt d 0
+ret long d
+end
+ret add monons long get ot_tl_v OT_TL_DL
+end
+fn ot_tl_opstart to void
+put ot_tl_v OT_TL_OPDL ulong add monons long get ot_tl_v OT_TL_DL
+end
+fn ot_tl_opend to void
+put ot_tl_v OT_TL_OPDL 0
+end
+note big-endian reads of the current handshake body (ot_tl_hm); callers check bounds against HLEN first
+fn ot_tl_h8 i ulong to ulong
+ret ulong get ot_tl_hm i
+end
+fn ot_tl_h16 i ulong to ulong
+ret or shl ulong get ot_tl_hm i 8 ulong get ot_tl_hm add i 1
+end
+fn ot_tl_h24 i ulong to ulong
+ret or shl ulong get ot_tl_hm i 16 ot_tl_h16 add i 1
+end
+fn ot_tl_zero b edit uchar * to void
+for i ulong len b
+put b i 0
+end
+end
+fn ot_tl_zero64 b edit uchar 64 to void
+for i ulong 64
+put b i 0
+end
+end
+fn ot_tl_wipekeys to void
+for i ulong 44
+put ot_tl_rk i 0
+put ot_tl_wk i 0
+end
+for i ulong 64
+put ot_tl_rs i 0
+put ot_tl_ws i 0
+end
+end
+
+note ======== failure: record the first error, send a fatal alert when the connection allows it, close ========
+note alert for each error code (RFC 8446 6.2); 0 = send none
+fn ot_tl_alertfor code ulong to ulong
+a = new uchar 32 0
+put a 4 22
+put a 5 10
+put a 6 50
+put a 7 20
+put a 8 70
+put a 9 47
+put a 10 40
+put a 11 110
+put a 12 42
+put a 13 45
+put a 14 48
+put a 15 42
+put a 16 51
+put a 17 51
+put a 19 80
+put a 20 80
+put a 21 10
+put a 24 43
+put a 25 109
+put a 26 42
+if ge code 32
+ret 80
+end
+ret ulong get a code
+end
+fn ot_tl_fail code ulong to long
+if eq get ot_tl_v OT_TL_ERR 0
+put ot_tl_v OT_TL_ERR code
+end
+st = get ot_tl_v OT_TL_ST
+if or eq st OT_TL_HS eq st OT_TL_OPEN
+a = ot_tl_alertfor code
+if gt a 0
+ok = ot_tl_sendalert a
+end
+end
+ot_tl_shut
+put ot_tl_v OT_TL_ST OT_TL_FAILED
+ret long code
+end
+note close the socket and overwrite the keys; the error code stays readable
+fn ot_tl_shut to void
+st = get ot_tl_v OT_TL_ST
+if or or eq st OT_TL_HS eq st OT_TL_OPEN eq st OT_TL_PEERCLOSED
+z = fclose ot_tl_fd
+end
+ot_tl_wipekeys
+put ot_tl_v OT_TL_PS 0
+put ot_tl_v OT_TL_PE 0
+for i ulong len ot_tl_pend
+put ot_tl_pend i 0
+end
+end
+note level 1 (warning) for close_notify, as RFC 8448 shows and RFC 8446 6.1 implies; 2 (fatal) for every error alert
+fn ot_tl_sendalert desc ulong to bool
+a = new uchar 2 0
+put a 0 2
+if eq desc 0
+put a 0 1
+end
+put a 1 uchar desc
+put ot_tl_v OT_TL_SENT desc
+ret ot_tl_wrec 21 a
+end
+note map an internal negative record-layer result to an error code
+fn ot_tl_code r long to ulong
+if eq r OT_TL_EOF
+ret 3
+end
+if lt r 0
+ret ulong neg r
+end
+ret 20
+end
+
+note ======== socket I/O with the per-operation deadline ========
+fn ot_tl_sendall b view uchar * to bool
+fd = ot_tl_fd
+n = len b
+p = ulong 0
+until = ot_tl_until
+while lt p n bound 9223372036854775807
+left = sub until monons
+if le left 0
+ret false
+end
+z = waitio fd 4 left
+if eq z -4
+continue
+end
+if le z 0
+ret false
+end
+k = send fd b p sub n p 0
+if or eq k -11 eq k -4
+continue
+end
+if le k 0
+put ot_tl_v OT_TL_SYS ulong neg k
+ret false
+end
+p = add p ulong k
+end
+ret true
+end
+note read exactly n bytes into b[off, off+n): n, the count read before end of stream (< n), -2 timeout, -23 I/O error
+fn ot_tl_recvx b edit uchar * off ulong n ulong to long
+fd = ot_tl_fd
+p = ulong 0
+until = ot_tl_until
+while lt p n bound 9223372036854775807
+left = sub until monons
+if le left 0
+ret -2
+end
+z = waitio fd 1 left
+if eq z -4
+continue
+end
+if eq z 0
+ret -2
+end
+if lt z 0
+ret -23
+end
+k = recv fd b add off p sub n p 0
+if or eq k -11 eq k -4
+continue
+end
+if lt k 0
+put ot_tl_v OT_TL_SYS ulong neg k
+ret -23
+end
+if eq k 0
+ret long p
+end
+p = add p ulong k
+end
+ret long n
+end
+
+note ======== record layer ========
+note read one record into rb: returns its length (header in rb[0..5)), OT_TL_EOF at a clean record boundary, or -code
+fn ot_tl_rdrec rb edit uchar 16645 to long
+k = ot_tl_recvx rb 0 5
+if eq k 0
+ret OT_TL_EOF
+end
+if lt k 0
+ret k
+end
+if lt k 5
+ret -3
+end
+t = get rb 0
+if or lt t 20 gt t 23
+ret -5
+end
+n = or shl ulong get rb 3 8 ulong get rb 4
+lim = ulong 16384
+if eq get ot_tl_v OT_TL_RENC 1
+lim = 16640
+end
+if gt n lim
+ret -4
+end
+k = ot_tl_recvx rb 5 n
+if lt k 0
+ret k
+end
+if ne ulong k n
+ret -3
+end
+ret long n
+end
+note the AEAD key and nonce for one record: key, then iv xor the 64-bit sequence number (RFC 8446 5.3)
+fn ot_tl_nonce kn edit uchar 44 key view uchar 44 seq ulong to void
+for i ulong 44
+put kn i get key i
+end
+for i ulong 8
+b = uchar and shr seq mul sub 7 i 8 255
+put kn add 36 i xor get kn add 36 i b
+end
+end
+fn ot_tl_rnonce kn edit uchar 44 to void
+k = new uchar 44 0
+for i ulong 44
+put k i get ot_tl_rk i
+end
+ot_tl_nonce kn k get ot_tl_v OT_TL_RSEQ
+for i ulong 44
+put k i 0
+end
+end
+fn ot_tl_wnonce kn edit uchar 44 to void
+k = new uchar 44 0
+for i ulong 44
+put k i get ot_tl_wk i
+end
+ot_tl_nonce kn k get ot_tl_v OT_TL_WSEQ
+for i ulong 44
+put k i 0
+end
+end
+note decrypt the protected record of length n in rb; inner type, or -code. Plaintext at rb[5, 5+RLEN)
+fn ot_tl_dec rb edit uchar 16645 n ulong to long
+if lt n 17
+ret -7
+end
+kn = new uchar 44 0
+ad = new uchar 5 0
+for i ulong 5
+put ad i get rb i
+end
+ot_tl_rnonce kn
+ok = ot_ae_open get ot_tl_v OT_TL_AEAD kn ad part rb 5 n
+for i ulong 44
+put kn i 0
+end
+if not ok
+ret -7
+end
+s = get ot_tl_v OT_TL_RSEQ
+if eq s 18446744073709551615
+ret -20
+end
+put ot_tl_v OT_TL_RSEQ add s 1
+m = sub n 16
+while gt m 0 bound 16640
+if ne get rb add 4 m 0
+break
+end
+m = sub m 1
+end
+if eq m 0
+ret -5
+end
+t = get rb add 4 m
+m = sub m 1
+if gt m 16384
+ret -4
+end
+put ot_tl_v OT_TL_RTYPE ulong t
+put ot_tl_v OT_TL_RLEN m
+ret long t
+end
+note the next record with its content: content type with plaintext at rb[5, 5+RLEN), or -code.
+note Drops change_cipher_spec while it is allowed (RFC 8446 5); a received alert ends the connection:
+note close_notify gives OT_TL_EOF with the peer-closed state, any other alert -18 with its description kept.
+fn ot_tl_rec rb edit uchar 16645 to long
+while true bound 9223372036854775807
+n = ot_tl_rdrec rb
+if lt n 0
+ret n
+end
+t = get rb 0
+if eq t 20
+note at most one change_cipher_spec (RFC 8446 D.4 sends exactly one), and never inside a handshake message
+if and and eq get ot_tl_v OT_TL_CCS 1 eq n 1 eq get rb 5 1
+if ot_tl_qempty
+put ot_tl_v OT_TL_CCS 2
+continue
+end
+end
+ret -5
+end
+if eq get ot_tl_v OT_TL_RENC 1
+if ne t 23
+ret -5
+end
+r = ot_tl_dec rb ulong n
+if lt r 0
+ret r
+end
+t = uchar r
+else
+if eq t 23
+ret -5
+end
+put ot_tl_v OT_TL_RTYPE ulong t
+put ot_tl_v OT_TL_RLEN ulong n
+end
+if eq t 21
+ret ot_tl_gotalert rb
+end
+ret long t
+end
+ret -20
+end
+fn ot_tl_gotalert rb view uchar 16645 to long
+if ne get ot_tl_v OT_TL_RLEN 2
+ret -6
+end
+d = get rb 6
+if eq d 0
+put ot_tl_v OT_TL_ST OT_TL_PEERCLOSED
+ret OT_TL_EOF
+end
+put ot_tl_v OT_TL_ALERT ulong d
+ret -18
+end
+note write one record of content type ct holding d (at most the record size limit); protected once WENC is set
+fn ot_tl_wrec ct ulong d view uchar * to bool
+n = len d
+if gt n 16384
+ret false
+end
+wb = new uchar 16645 0
+for i ulong n
+put wb add 5 i get d i
+end
+if eq get ot_tl_v OT_TL_WENC 1
+s = get ot_tl_v OT_TL_WSEQ
+if eq s 18446744073709551615
+ret false
+end
+put wb add 5 n uchar ct
+m = add n 17
+put wb 0 23
+put wb 1 3
+put wb 2 3
+put wb 3 uchar shr m 8
+put wb 4 uchar and m 255
+ok = ot_tl_seal wb m
+put ot_tl_v OT_TL_WSEQ add s 1
+if not ok
+ret false
+end
+ret ot_tl_sendall part wb 0 add 5 m
+end
+put wb 0 uchar ct
+put wb 1 3
+put wb 2 3
+if eq get ot_tl_v OT_TL_FIRST 1
+put wb 2 1
+put ot_tl_v OT_TL_FIRST 0
+end
+put wb 3 uchar shr n 8
+put wb 4 uchar and n 255
+ret ot_tl_sendall part wb 0 add 5 n
+end
+fn ot_tl_seal wb edit uchar 16645 m ulong to bool
+kn = new uchar 44 0
+ad = new uchar 5 0
+for i ulong 5
+put ad i get wb i
+end
+ot_tl_wnonce kn
+ot_ae_seal get ot_tl_v OT_TL_AEAD kn ad part wb 5 m
+for i ulong 44
+put kn i 0
+end
+ret true
+end
+
+note ======== handshake message reassembly (RFC 8446 5.1: messages may span records, records may hold several) ========
+fn ot_tl_fill to long
+rb = new uchar 16645 0
+t = ot_tl_rec rb
+if lt t 0
+ret t
+end
+if ne t 22
+ret -5
+end
+m = get ot_tl_v OT_TL_RLEN
+if eq m 0
+ret -5
+end
+qs = get ot_tl_v OT_TL_QS
+qe = get ot_tl_v OT_TL_QE
+for i ulong sub qe qs
+put ot_tl_hq i get ot_tl_hq add qs i
+end
+qe = sub qe qs
+if gt add qe m len ot_tl_hq
+ret -20
+end
+for i ulong m
+put ot_tl_hq add qe i get rb add 5 i
+end
+put ot_tl_v OT_TL_QS 0
+put ot_tl_v OT_TL_QE add qe m
+for i ulong add 5 m
+put rb i 0
+end
+ret 0
+end
+fn ot_tl_q24 i ulong to ulong
+hi = shl ulong get ot_tl_hq i 16
+mi = shl ulong get ot_tl_hq add i 1 8
+ret or or hi mi ulong get ot_tl_hq add i 2
+end
+note the next handshake message: its type, body in ot_tl_hm[0, HLEN); or -code
+fn ot_tl_rdhs to long
+while lt sub get ot_tl_v OT_TL_QE get ot_tl_v OT_TL_QS 4 bound 9223372036854775807
+r = ot_tl_fill
+if lt r 0
+ret r
+end
+end
+qs = get ot_tl_v OT_TL_QS
+t = ulong get ot_tl_hq qs
+l = ot_tl_q24 add qs 1
+put ot_tl_v OT_TL_QS add qs 4
+got = ulong 0
+while lt got l bound 9223372036854775807
+if eq get ot_tl_v OT_TL_QE get ot_tl_v OT_TL_QS
+r = ot_tl_fill
+if lt r 0
+ret r
+end
+end
+qs = get ot_tl_v OT_TL_QS
+m = sub get ot_tl_v OT_TL_QE qs
+if gt m sub l got
+m = sub l got
+end
+for i ulong m
+put ot_tl_hm add got i get ot_tl_hq add qs i
+end
+put ot_tl_v OT_TL_QS add qs m
+got = add got m
+end
+put ot_tl_v OT_TL_HLEN l
+put ot_tl_v OT_TL_HTYP t
+ret long t
+end
+fn ot_tl_qempty to bool
+ret eq get ot_tl_v OT_TL_QS get ot_tl_v OT_TL_QE
+end
+note send one handshake message (type t, body b) as records of at most 16384 bytes
+fn ot_tl_wrhs t ulong b view uchar * to bool
+n = len b
+h = new uchar 16384 0
+put h 0 uchar t
+put h 1 uchar shr n 16
+put h 2 uchar and shr n 8 255
+put h 3 uchar and n 255
+tot = add n 4
+p = ulong 0
+while lt p tot bound 9223372036854775807
+m = sub tot p
+if gt m 16384
+m = 16384
+end
+for i ulong m
+j = add p i
+if lt j 4
+put h i get h j
+else
+put h i get b sub j 4
+end
+end
+if not ot_tl_wrec 22 part h 0 m
+ret false
+end
+p = add p m
+end
+ret true
+end
+
+note ======== transcript hash (SHA-256: both offered suites use it) ========
+fn ot_tl_tradd tr edit shactx to void
+h = new uchar 4 0
+l = get ot_tl_v OT_TL_HLEN
+put h 0 uchar get ot_tl_v OT_TL_HTYP
+put h 1 uchar shr l 16
+put h 2 uchar and shr l 8 255
+put h 3 uchar and l 255
+sha256_update tr h
+b = new uchar 65536 0
+p = ulong 0
+while lt p l bound 9223372036854775807
+m = sub l p
+if gt m 65536
+m = 65536
+end
+for i ulong m
+put b i get ot_tl_hm add p i
+end
+sha256_update tr part b 0 m
+p = add p m
+end
+end
+note the hash so far: a copy of the running context is finalized, so the live one is never used after final
+fn ot_tl_trhash tr edit shactx o edit uchar 64 to void
+d = new uchar 32 0
+cp = new uchar 104 0
+for i ulong 104
+put cp i get tr i
+end
+sha256_final cp d
+for i ulong 104
+put cp i 0
+end
+for i ulong 32
+put o i get d i
+end
+for i ulong 32
+put o add 32 i 0
+end
+end
+
+note ======== key schedule (RFC 8446 7.1) ========
+note HkdfLabel: uint16 length, opaque label<7..255> = "tls13 " + label, opaque context<0..255>
+fn ot_tl_info info edit uchar 330 label view uchar * ctx view uchar 64 cl ulong ol ulong to ulong
+put info 0 uchar shr ol 8
+put info 1 uchar and ol 255
+ll = add len ot_tl_t_pfx len label
+put info 2 uchar ll
+o = ulong 3
+for i ulong len ot_tl_t_pfx
+put info add o i get ot_tl_t_pfx i
+end
+o = add o len ot_tl_t_pfx
+for i ulong len label
+put info add o i get label i
+end
+o = add o len label
+put info o uchar cl
+o = add o 1
+for i ulong cl
+put info add o i get ctx i
+end
+ret add o cl
+end
+note HKDF-Expand-Label(secret, label, "", len dst)
+fn ot_tl_expl sec view uchar 64 label view uchar * dst edit uchar * to bool
+info = new uchar 330 0
+c = new uchar 64 0
+n = ot_tl_info info label c 0 len dst
+ret ot_hk_expand 0 sec part info 0 n dst
+end
+note HKDF-Expand-Label(secret, label, ctx[0..32), len dst)
+fn ot_tl_explc sec view uchar 64 label view uchar * ctx view uchar 64 dst edit uchar * to bool
+info = new uchar 330 0
+n = ot_tl_info info label ctx 32 len dst
+ret ot_hk_expand 0 sec part info 0 n dst
+end
+note Derive-Secret(secret, label, messages) with the transcript hash th: 32 bytes into o[0..32), o[32..64) zero
+fn ot_tl_derive sec view uchar 64 label view uchar * th view uchar 64 o edit uchar 64 to bool
+d = new uchar 32 0
+ok = ot_tl_explc sec label th d
+for i ulong 32
+put o i get d i
+put d i 0
+end
+for i ulong 32
+put o add 32 i 0
+end
+ret ok
+end
+fn ot_tl_emptyhash o edit uchar 64 to void
+e = new uchar 1 0
+d = new uchar 32 0
+sha256_hash part e 0 0 d
+for i ulong 32
+put o i get d i
+end
+end
+note traffic keys from a traffic secret into ot_tl_rk (dir 0) or ot_tl_wk (dir 1), saving the secret for KeyUpdate
+fn ot_tl_keys dir ulong sec view uchar 64 to bool
+k = new uchar 32 0
+ivb = new uchar 12 0
+kl = get ot_tl_v OT_TL_KLEN
+ok = ot_tl_expl sec ot_tl_t_key part k 0 kl
+ok2 = ot_tl_expl sec ot_tl_t_iv ivb
+kn = new uchar 44 0
+for i ulong kl
+put kn i get k i
+end
+for i ulong 12
+put kn add 32 i get ivb i
+end
+for i ulong 44
+if eq dir 0
+put ot_tl_rk i get kn i
+else
+put ot_tl_wk i get kn i
+end
+put kn i 0
+end
+for i ulong 64
+if eq dir 0
+put ot_tl_rs i get sec i
+else
+put ot_tl_ws i get sec i
+end
+end
+for i ulong 32
+put k i 0
+end
+for i ulong 12
+put ivb i 0
+end
+if eq dir 0
+put ot_tl_v OT_TL_RSEQ 0
+put ot_tl_v OT_TL_RENC 1
+else
+put ot_tl_v OT_TL_WSEQ 0
+put ot_tl_v OT_TL_WENC 1
+end
+ret and ok ok2
+end
+note copy secret slot `so` (64 bytes) of the handshake secret array out / in
+fn ot_tl_sk sk view uchar 640 so ulong o edit uchar 64 to void
+for i ulong 64
+put o i get sk add so i
+end
+end
+fn ot_tl_skput sk edit uchar 640 so ulong s view uchar 64 to void
+for i ulong 64
+put sk add so i get s i
+end
+end
+note slots of the handshake secret array sk (uchar 640)
+const OT_TL_K_HS ulong 64
+const OT_TL_K_CHS ulong 128
+const OT_TL_K_SHS ulong 192
+const OT_TL_K_MS ulong 256
+const OT_TL_K_CAP ulong 320
+const OT_TL_K_SAP ulong 384
+const OT_TL_K_PRIV ulong 448
+const OT_TL_K_DH ulong 512
+const OT_TL_K_TH ulong 576
+
+note ======== ClientHello (RFC 8446 4.1.2) ========
+note offered signature schemes for CertificateVerify and certificates (RSA PKCS#1 v1.5 only for certificates)
+fn ot_tl_schemes o edit uchar 32 to ulong
+s = new ulong 11 0
+put s 0 1027
+put s 1 1283
+put s 2 2052
+put s 3 2053
+put s 4 2054
+put s 5 2057
+put s 6 2058
+put s 7 2059
+put s 8 1025
+put s 9 1281
+put s 10 1537
+for i ulong 11
+put o mul i 2 uchar shr get s i 8
+put o add mul i 2 1 uchar and get s i 255
+end
+ret 22
+end
+fn ot_tl_cvscheme x ulong to bool
+ret or or or eq x 1027 eq x 1283 or eq x 2052 eq x 2053 or or eq x 2054 eq x 2057 or eq x 2058 eq x 2059
+end
+note append helpers for building into a local array: position returned
+fn ot_tl_p8 b edit uchar 2048 p ulong x ulong to ulong
+put b p uchar and x 255
+ret add p 1
+end
+fn ot_tl_p16 b edit uchar 2048 p ulong x ulong to ulong
+put b p uchar and shr x 8 255
+put b add p 1 uchar and x 255
+ret add p 2
+end
+fn ot_tl_ext b edit uchar 2048 p ulong t ulong n ulong to ulong
+q = ot_tl_p16 b p t
+ret ot_tl_p16 b q n
+end
+note build the ClientHello body into ch; returns its length. pub = our X25519 public key, rnd = 64 random bytes
+note (32 for client random, 32 for legacy_session_id: middlebox compatibility mode, RFC 8446 D.4)
+fn ot_tl_chbody ch edit uchar 2048 pub view uchar 32 rnd view uchar 64 to ulong
+p = ot_tl_p16 ch 0 771
+for i ulong 64
+put ch add 2 i get rnd i
+end
+put ch 34 32
+for i ulong 32
+put ch add 35 i get rnd add 32 i
+end
+p = 67
+p = ot_tl_p16 ch p 4
+p = ot_tl_p16 ch p 4867
+p = ot_tl_p16 ch p 4865
+p = ot_tl_p8 ch p 1
+p = ot_tl_p8 ch p 0
+el = p
+p = add p 2
+hn = get ot_tl_v OT_TL_HOSTN
+if eq get ot_tl_v OT_TL_SNI 1
+p = ot_tl_ext ch p 0 add hn 5
+p = ot_tl_p16 ch p add hn 3
+p = ot_tl_p8 ch p 0
+p = ot_tl_p16 ch p hn
+for i ulong hn
+put ch add p i get ot_tl_host i
+end
+p = add p hn
+end
+p = ot_tl_ext ch p 10 4
+p = ot_tl_p16 ch p 2
+p = ot_tl_p16 ch p 29
+sc = new uchar 32 0
+sn = ot_tl_schemes sc
+p = ot_tl_ext ch p 13 add sn 2
+p = ot_tl_p16 ch p sn
+for i ulong sn
+put ch add p i get sc i
+end
+p = add p sn
+p = ot_tl_ext ch p 43 3
+p = ot_tl_p8 ch p 2
+p = ot_tl_p16 ch p 772
+p = ot_tl_ext ch p 51 38
+p = ot_tl_p16 ch p 36
+p = ot_tl_p16 ch p 29
+p = ot_tl_p16 ch p 32
+for i ulong 32
+put ch add p i get pub i
+end
+p = add p 32
+an = get ot_tl_v OT_TL_ALPNN
+if gt an 0
+p = ot_tl_ext ch p 16 add an 3
+p = ot_tl_p16 ch p add an 1
+p = ot_tl_p8 ch p an
+for i ulong an
+put ch add p i get ot_tl_alpn i
+end
+p = add p an
+end
+q = ot_tl_p16 ch el sub sub p el 2
+ret p
+end
+fn ot_tl_c16 ch view uchar 2048 p ulong to ulong
+ret or shl ulong get ch p 8 ulong get ch add p 1
+end
+note record what a ClientHello body offers (suites, extension types, session id), for checking the server's answers
+fn ot_tl_chscan ch view uchar 2048 n ulong to bool
+for i ulong 65536
+put ot_tl_offx i 0
+end
+if lt n 38
+ret false
+end
+sl = ulong get ch 34
+if or gt sl 32 gt add 35 sl n
+ret false
+end
+for i ulong sl
+put ot_tl_sid i get ch add 35 i
+end
+put ot_tl_v OT_TL_SIDN sl
+p = add 35 sl
+if gt add p 2 n
+ret false
+end
+cl = ot_tl_c16 ch p
+p = add p 2
+if or gt add p cl n gt div cl 2 64
+ret false
+end
+for i ulong div cl 2
+put ot_tl_offs i ot_tl_c16 ch add p mul i 2
+end
+put ot_tl_v OT_TL_NOFF div cl 2
+p = add p cl
+if gt add p 1 n
+ret false
+end
+p = add add p 1 ulong get ch p
+if gt add p 2 n
+ret false
+end
+e = add add p 2 ot_tl_c16 ch p
+p = add p 2
+if gt e n
+ret false
+end
+while lt p e bound 65536
+if gt add p 4 e
+ret false
+end
+t = ot_tl_c16 ch p
+l = ot_tl_c16 ch add p 2
+put ot_tl_offx t 1
+p = add add p 4 l
+end
+ret eq p e
+end
+fn ot_tl_offered suite ulong to bool
+for i ulong get ot_tl_v OT_TL_NOFF
+if eq get ot_tl_offs i suite
+ret true
+end
+end
+ret false
+end
+fn ot_tl_hello tr edit shactx sk edit uchar 640 to long
+ch = new uchar 2048 0
+rnd = new uchar 64 0
+pub = new uchar 32 0
+priv = new uchar 32 0
+if not ot_tl_hk_random rnd
+ret 19
+end
+if not ot_tl_hk_random priv
+ret 19
+end
+n = ot_tl_hk_ch ch priv
+if eq n 0
+ot_x25_base pub priv
+n = ot_tl_chbody ch pub rnd
+end
+for i ulong 32
+put sk add OT_TL_K_PRIV i get priv i
+put priv i 0
+end
+for i ulong 64
+put rnd i 0
+end
+if not ot_tl_chscan ch n
+ret 20
+end
+put ot_tl_v OT_TL_HTYP 1
+put ot_tl_v OT_TL_HLEN n
+for i ulong n
+put ot_tl_hm i get ch i
+end
+ot_tl_tradd tr
+put ot_tl_v OT_TL_FIRST 1
+if not ot_tl_wrhs 1 part ch 0 n
+ret 23
+end
+ret 0
+end
+
+note ======== ServerHello (RFC 8446 4.1.3) ========
+note the HelloRetryRequest random: SHA-256("HelloRetryRequest") = cf21ad74e59a6111 be1d8c021e65b891 c2a211167abb8c5e
+note 079e09e2c8a8339c (RFC 8446 4.1.3), as four big-endian words.
+note wolfram (WolframLanguageEvaluator, 2026-11-11): Hash["HelloRetryRequest", "SHA256"] in 64-bit words =
+note {14925401357662445841, 13699259582258722961, 14024790977831210078, 548887074219504540}
+fn ot_tl_ishrr to bool
+h = new ulong 4 0
+put h 0 14925401357662445841
+put h 1 13699259582258722961
+put h 2 14024790977831210078
+put h 3 548887074219504540
+for i ulong 4
+w = ulong 0
+for j ulong 8
+w = or shl w 8 ulong get ot_tl_hm add add 2 mul i 8 j
+end
+if ne w get h i
+ret false
+end
+end
+ret true
+end
+note the TLS 1.2/1.1 downgrade sentinels in the last 8 bytes of ServerHello.random (RFC 8446 4.1.3)
+fn ot_tl_isdowngrade to bool
+w = ulong 0
+for j ulong 8
+w = or shl w 8 ulong get ot_tl_hm add 26 j
+end
+note wolfram: FromDigits["444F574E47524401", 16] = 4922248911454880769 ("DOWNGRD" 01), ...00 = 4922248911454880768
+ret or eq w 4922248911454880769 eq w 4922248911454880768
+end
+fn ot_tl_shello tr edit shactx sk edit uchar 640 to long
+r = ot_tl_rdhs
+if lt r 0
+ret long ot_tl_code r
+end
+if ne r 2
+ret 5
+end
+n = get ot_tl_v OT_TL_HLEN
+if lt n 38
+ret 6
+end
+sv = ot_tl_shexts n
+if ne sv 0
+ret long sv
+end
+ret ot_tl_shkeys tr sk
+end
+note check the ServerHello body; 0 or an error code. Leaves the cipher suite and the server key share position.
+fn ot_tl_shexts n ulong to ulong
+sl = ot_tl_h8 34
+if or gt sl 32 gt add 35 sl n
+ret 6
+end
+p = add 35 sl
+if gt add p 5 n
+ret 6
+end
+if ne add add p 5 ot_tl_h16 add p 3 n
+ret 6
+end
+c = ot_tl_shloop add p 5 n
+if ne c 0
+ret c
+end
+ret ot_tl_shcheck sl ot_tl_h16 p ot_tl_h8 add p 2
+end
+note the ServerHello extensions: SVS = 1 + selected version (0: absent), KSP/KSL = key share data position and
+note 1 + length (0: absent), SHX = the error for the first other extension (9 offered but not allowed here, 11 not offered)
+fn ot_tl_shloop p ulong e ulong to ulong
+put ot_tl_v OT_TL_SVS 0
+put ot_tl_v OT_TL_KSP 0
+put ot_tl_v OT_TL_KSL 0
+put ot_tl_v OT_TL_SHX 0
+q = p
+while lt q e bound 65536
+if gt add q 4 e
+ret 6
+end
+t = ot_tl_h16 q
+l = ot_tl_h16 add q 2
+d = add q 4
+if gt add d l e
+ret 6
+end
+if eq t 43
+if gt get ot_tl_v OT_TL_SVS 0
+ret 9
+end
+if ne l 2
+ret 6
+end
+put ot_tl_v OT_TL_SVS add 1 ot_tl_h16 d
+else
+if eq t 51
+if gt get ot_tl_v OT_TL_KSL 0
+ret 9
+end
+put ot_tl_v OT_TL_KSP d
+put ot_tl_v OT_TL_KSL add l 1
+else
+if eq get ot_tl_v OT_TL_SHX 0
+if eq get ot_tl_offx t 1
+put ot_tl_v OT_TL_SHX 9
+else
+put ot_tl_v OT_TL_SHX 11
+end
+end
+end
+end
+q = add d l
+end
+ret 0
+end
+fn ot_tl_shcheck sl ulong suite ulong comp ulong to ulong
+note RFC 8446 4.1.3, D.3: without supported_versions = TLS 1.3 this is an older ServerHello: refuse, never downgrade
+sv = get ot_tl_v OT_TL_SVS
+if or ne sv 773 ot_tl_isdowngrade
+ret 8
+end
+if ne ot_tl_h16 0 771
+ret 9
+end
+if ot_tl_ishrr
+ret 10
+end
+x = get ot_tl_v OT_TL_SHX
+if gt x 0
+ret x
+end
+if ne sl get ot_tl_v OT_TL_SIDN
+ret 9
+end
+for i ulong sl
+if ne get ot_tl_hm add 35 i get ot_tl_sid i
+ret 9
+end
+end
+if not ot_tl_offered suite
+ret 9
+end
+if and ne suite 4865 ne suite 4867
+ret 10
+end
+if ne comp 0
+ret 9
+end
+if eq get ot_tl_v OT_TL_KSL 0
+ret 10
+end
+ks = get ot_tl_v OT_TL_KSP
+if or ne get ot_tl_v OT_TL_KSL 37 ne ot_tl_h16 ks 29
+ret 9
+end
+if ne ot_tl_h16 add ks 2 32
+ret 9
+end
+put ot_tl_v OT_TL_SUITE suite
+if eq suite 4865
+put ot_tl_v OT_TL_AEAD 1
+put ot_tl_v OT_TL_KLEN 16
+else
+put ot_tl_v OT_TL_AEAD 3
+put ot_tl_v OT_TL_KLEN 32
+end
+put ot_tl_v OT_TL_X5 add ks 4
+ret 0
+end
+note X25519 shared secret and the handshake traffic secrets; switches both directions to handshake keys
+fn ot_tl_shkeys tr edit shactx sk edit uchar 640 to long
+ot_tl_tradd tr
+dh = new uchar 64 0
+if not ot_tl_dh sk dh
+ret 9
+end
+if not ot_tl_qempty
+ot_tl_zero64 dh
+ret 5
+end
+c = ot_tl_hsec tr sk dh
+ot_tl_zero64 dh
+ret c
+end
+note the shared secret into dh[0..32); false when it is all zero (a low-order server point, RFC 7748 6.1)
+fn ot_tl_dh sk edit uchar 640 dh edit uchar 64 to bool
+peer = new uchar 32 0
+priv = new uchar 32 0
+d = new uchar 32 0
+o = get ot_tl_v OT_TL_X5
+for i ulong 32
+put peer i get ot_tl_hm add o i
+put priv i get sk add OT_TL_K_PRIV i
+put sk add OT_TL_K_PRIV i 0
+end
+ot_x25_mul d priv peer
+for i ulong 32
+put priv i 0
+put dh i get d i
+end
+bad = ot_ct_zero32 d
+for i ulong 32
+put d i 0
+end
+ret not bad
+end
+note Early Secret = HKDF-Extract(0, 0) (no PSK)
+fn ot_tl_early s edit uchar 64 to void
+z = new uchar 32 0
+salt = new uchar 32 0
+n = ot_hk_extract 0 salt z s
+end
+fn ot_tl_hsec tr edit shactx sk edit uchar 640 dh view uchar 64 to long
+s = new uchar 64 0
+x = new uchar 64 0
+h = new uchar 64 0
+ot_tl_emptyhash h
+ot_tl_early s
+ok = ot_tl_derive s ot_tl_t_der h x
+n = ot_hk_extract 0 part x 0 32 part dh 0 32 s
+ot_tl_skput sk OT_TL_K_HS s
+ot_tl_trhash tr h
+ok = and ok ot_tl_derive s ot_tl_t_chs h x
+ot_tl_skput sk OT_TL_K_CHS x
+ot_tl_klog 1 x
+ok = and ok ot_tl_derive s ot_tl_t_shs h x
+ot_tl_skput sk OT_TL_K_SHS x
+ot_tl_klog 2 x
+ok = and ok ot_tl_keys 0 x
+ot_tl_sk sk OT_TL_K_CHS x
+ok = and ok ot_tl_keys 1 x
+put ot_tl_v OT_TL_WENC 0
+ot_tl_zero64 x
+ot_tl_zero64 s
+put ot_tl_v OT_TL_CCS 1
+if not ok
+ret 20
+end
+ret 0
+end
+
+note ======== EncryptedExtensions (RFC 8446 4.3.1) ========
+fn ot_tl_ee tr edit shactx to long
+r = ot_tl_rdhs
+if lt r 0
+ret long ot_tl_code r
+end
+if ne r 8
+ret 5
+end
+n = get ot_tl_v OT_TL_HLEN
+if lt n 2
+ret 6
+end
+if ne add 2 ot_tl_h16 0 n
+ret 6
+end
+p = ulong 2
+seen = new uchar 65536 0
+while lt p n bound 65536
+if gt add p 4 n
+ret 6
+end
+t = ot_tl_h16 p
+l = ot_tl_h16 add p 2
+q = add p 4
+if gt add q l n
+ret 6
+end
+if eq get seen t 1
+ret 9
+end
+put seen t 1
+if ne get ot_tl_offx t 1
+ret 11
+end
+if or or eq t 43 eq t 51 or eq t 13 eq t 41
+ret 9
+end
+if eq t 16
+c = ot_tl_alpnok q l
+if ne c 0
+ret long c
+end
+end
+if and eq t 0 ne l 0
+ret 6
+end
+if eq t 28
+if ne l 2
+ret 6
+end
+v = ot_tl_h16 q
+if lt v 64
+ret 9
+end
+if lt v 16385
+put ot_tl_v OT_TL_RSL sub v 1
+end
+end
+p = add q l
+end
+ot_tl_tradd tr
+ret 0
+end
+note the server's ALPN answer must be exactly one protocol and the one we offered (RFC 7301 3.1)
+fn ot_tl_alpnok q ulong l ulong to ulong
+an = get ot_tl_v OT_TL_ALPNN
+if lt l 3
+ret 6
+end
+if ne add 2 ot_tl_h16 q l
+ret 6
+end
+if ne add 3 ot_tl_h8 add q 2 l
+ret 6
+end
+if ne ot_tl_h8 add q 2 an
+ret 9
+end
+for i ulong an
+if ne get ot_tl_hm add add q 3 i get ot_tl_alpn i
+ret 9
+end
+end
+ret 0
+end
+
+note ======== CertificateRequest (optional), Certificate (RFC 8446 4.3.2, 4.4.2) ========
+fn ot_tl_certs tr edit shactx to long
+r = ot_tl_rdhs
+if lt r 0
+ret long ot_tl_code r
+end
+if eq r 13
+c = ot_tl_creq
+if ne c 0
+ret long c
+end
+ot_tl_tradd tr
+r = ot_tl_rdhs
+if lt r 0
+ret long ot_tl_code r
+end
+end
+if ne r 11
+ret 5
+end
+c = ot_tl_certmsg
+if ne c 0
+ret long c
+end
+ot_tl_tradd tr
+ret 0
+end
+fn ot_tl_creq to ulong
+n = get ot_tl_v OT_TL_HLEN
+if lt n 3
+ret 6
+end
+cl = ot_tl_h8 0
+note RFC 8446 4.3.2: the context is empty in a handshake CertificateRequest
+if ne cl 0
+ret 9
+end
+if gt add add 1 cl 2 n
+ret 6
+end
+if ne add add add 1 cl 2 ot_tl_h16 add 1 cl n
+ret 6
+end
+for i ulong cl
+put ot_tl_cr i get ot_tl_hm add 1 i
+end
+put ot_tl_v OT_TL_CREQ add cl 1
+ret 0
+end
+fn ot_tl_certmsg to ulong
+n = get ot_tl_v OT_TL_HLEN
+if lt n 4
+ret 6
+end
+if ne ot_tl_h8 0 0
+ret 9
+end
+ll = ot_tl_h24 1
+if ne add ll 4 n
+ret 6
+end
+if eq ll 0
+ret 6
+end
+ot_x5_reset
+p = ulong 4
+k = ulong 0
+while lt p n bound 16777216
+if gt add p 3 n
+ret 6
+end
+cl = ot_tl_h24 p
+if eq cl 0
+ret 6
+end
+if gt add add p 3 cl n
+ret 6
+end
+c = ot_tl_addcert add p 3 cl k
+if ne c 0
+ret c
+end
+p = add add p 3 cl
+if gt add p 2 n
+ret 6
+end
+el = ot_tl_h16 p
+if gt add add p 2 el n
+ret 6
+end
+if ne el 0
+ret 11
+end
+p = add add p 2 el
+k = add k 1
+end
+c = ot_tl_hk_cert
+if eq c 255
+c = ot_tl_x5check
+end
+if ne c 0
+ret c
+end
+ret ot_tl_leafkey
+end
+note one certificate entry to the X.509 code (copied: globals cannot be passed); the first one also to the test hook
+fn ot_tl_addcert off ulong n ulong k ulong to ulong
+if gt n 1048576
+ret 24
+end
+b = new uchar 1048576 0
+for i ulong n bound 1048576
+put b i get ot_tl_hm add off i
+end
+if eq k 0
+ot_tl_hk_leaf part b 0 n
+end
+r = ot_x5_add part b 0 n
+if lt r 0
+ret 15
+end
+ret 0
+end
+note the X.509 result codes (src/x509.om) as TLS error codes
+fn ot_tl_x5code c int to ulong
+if eq c 0
+ret 0
+end
+if eq c 2
+ret 12
+end
+if eq c 3
+ret 13
+end
+if eq c 4
+ret 14
+end
+if or eq c 7 eq c 8
+ret 24
+end
+if eq c 9
+ret 6
+end
+ret 15
+end
+note ot_x5_check with the host name copied out of the global (globals cannot be passed) and the current time
+fn ot_tl_x5check to ulong
+hv = new uchar 256 0
+hn = get ot_tl_v OT_TL_HOSTN
+for i ulong hn
+put hv i get ot_tl_host i
+end
+ret ot_tl_x5code ot_x5_check part hv 0 hn ot_tl_hk_now
+end
+fn ot_tl_leafkey to ulong
+s = new uchar 1048576 0
+n = ot_x5_leafspki s
+if le n 0
+ret 15
+end
+if not ot_pk_tlskey part s 0 ulong n
+ret 24
+end
+ret 0
+end
+
+note ======== CertificateVerify (RFC 8446 4.4.3) ========
+fn ot_tl_cv tr edit shactx to long
+th = new uchar 64 0
+ot_tl_trhash tr th
+r = ot_tl_rdhs
+if lt r 0
+ret long ot_tl_code r
+end
+if ne r 15
+ret 5
+end
+n = get ot_tl_v OT_TL_HLEN
+if lt n 4
+ret 6
+end
+sch = ot_tl_h16 0
+sl = ot_tl_h16 2
+if ne add 4 sl n
+ret 6
+end
+if not ot_tl_cvscheme sch
+ret 9
+end
+m = new uchar 130 0
+for i ulong 64
+put m i 32
+end
+for i ulong len ot_tl_t_cv
+put m add 64 i get ot_tl_t_cv i
+end
+put m 97 0
+for i ulong 32
+put m add 98 i get th i
+end
+sig = new uchar 65536 0
+for i ulong sl
+put sig i get ot_tl_hm add 4 i
+end
+if not ot_pk_tls sch m part sig 0 sl
+ret 16
+end
+put ot_tl_v OT_TL_SCHEME sch
+ot_tl_tradd tr
+ret 0
+end
+
+note ======== Finished (RFC 8446 4.4.4) ========
+note verify_data = HMAC(finished_key, transcript hash), finished_key = HKDF-Expand-Label(base, "finished", "", 32)
+fn ot_tl_vdata base view uchar 64 th view uchar 64 o edit uchar 64 to bool
+fk = new uchar 32 0
+ok = ot_tl_expl base ot_tl_t_fin fk
+n = ot_hm_mac 0 fk part th 0 32 o
+for i ulong 32
+put fk i 0
+end
+ret ok
+end
+fn ot_tl_sfin tr edit shactx sk edit uchar 640 to long
+th = new uchar 64 0
+ot_tl_trhash tr th
+r = ot_tl_rdhs
+if lt r 0
+ret long ot_tl_code r
+end
+if ne r 20
+ret 5
+end
+if ne get ot_tl_v OT_TL_HLEN 32
+ret 6
+end
+b = new uchar 64 0
+want = new uchar 64 0
+got = new uchar 32 0
+ot_tl_sk sk OT_TL_K_SHS b
+ok = ot_tl_vdata b th want
+w32 = new uchar 32 0
+for i ulong 32
+put got i get ot_tl_hm i
+put w32 i get want i
+end
+same = ot_ct_eq32 got w32
+ot_tl_zero64 b
+ot_tl_zero64 want
+if not ok
+ret 20
+end
+if not same
+ret 17
+end
+ot_tl_tradd tr
+if not ot_tl_qempty
+ret 5
+end
+ret ot_tl_appkeys tr sk
+end
+note master secret and the application traffic secrets; switches reading to the server's application keys
+fn ot_tl_appkeys tr edit shactx sk edit uchar 640 to long
+th = new uchar 64 0
+ot_tl_trhash tr th
+for i ulong 64
+put sk add OT_TL_K_TH i get th i
+if lt i 32
+put ot_tl_thg i get th i
+end
+end
+eh = new uchar 64 0
+s = new uchar 64 0
+x = new uchar 64 0
+z = new uchar 32 0
+ot_tl_emptyhash eh
+ot_tl_sk sk OT_TL_K_HS s
+ok = ot_tl_derive s ot_tl_t_der eh x
+n = ot_hk_extract 0 part x 0 32 z s
+ot_tl_skput sk OT_TL_K_MS s
+ok = and ok ot_tl_derive s ot_tl_t_cap th x
+ot_tl_skput sk OT_TL_K_CAP x
+ot_tl_klog 3 x
+ok = and ok ot_tl_derive s ot_tl_t_sap th x
+ot_tl_skput sk OT_TL_K_SAP x
+ot_tl_klog 4 x
+ok = and ok ot_tl_keys 0 x
+put ot_tl_v OT_TL_CCS 0
+ot_tl_zero64 x
+ot_tl_zero64 s
+if not ok
+ret 20
+end
+ret 0
+end
+note the compatibility-mode change_cipher_spec record (RFC 8446 D.4): plaintext, before the first protected record
+fn ot_tl_ccs to bool
+c = new uchar 1 1
+put ot_tl_v OT_TL_WENC 0
+ret ot_tl_wrec 20 c
+end
+note the empty client Certificate answering a CertificateRequest (RFC 8446 4.4.2.4 allows it; no client auth here)
+fn ot_tl_emptycert tr edit shactx to bool
+cm = new uchar 260 0
+cl = sub get ot_tl_v OT_TL_CREQ 1
+put cm 0 uchar cl
+for i ulong cl
+put cm add 1 i get ot_tl_cr i
+end
+put ot_tl_v OT_TL_HTYP 11
+put ot_tl_v OT_TL_HLEN add cl 4
+for i ulong add cl 4
+put ot_tl_hm i get cm i
+end
+ot_tl_tradd tr
+ret ot_tl_wrhs 11 part cm 0 add cl 4
+end
+note client flight: change_cipher_spec (compatibility mode only), an empty Certificate if asked, Finished
+fn ot_tl_cfin tr edit shactx sk edit uchar 640 to long
+if gt get ot_tl_v OT_TL_SIDN 0
+if not ot_tl_ccs
+ret 23
+end
+end
+x = new uchar 64 0
+ot_tl_sk sk OT_TL_K_CHS x
+ok = ot_tl_keys 1 x
+if gt get ot_tl_v OT_TL_CREQ 0
+if not ot_tl_emptycert tr
+ret 23
+end
+end
+th = new uchar 64 0
+ot_tl_trhash tr th
+vd = new uchar 64 0
+ok = and ok ot_tl_vdata x th vd
+if not ok
+ot_tl_zero64 x
+ot_tl_zero64 vd
+ret 20
+end
+if not ot_tl_wrhs 20 part vd 0 32
+ret 23
+end
+ot_tl_sk sk OT_TL_K_CAP x
+ok2 = ot_tl_keys 1 x
+ot_tl_zero64 x
+ot_tl_zero64 vd
+if not ok2
+ret 20
+end
+ret 0
+end
+
+note ======== the handshake ========
+fn ot_tl_hand to long
+sk = new uchar 640 0
+tr = new uchar 104 0
+sha256_init tr
+put ot_tl_v OT_TL_ST OT_TL_HS
+put ot_tl_v OT_TL_QS 0
+put ot_tl_v OT_TL_QE 0
+put ot_tl_v OT_TL_RENC 0
+put ot_tl_v OT_TL_WENC 0
+put ot_tl_v OT_TL_RSL 16384
+put ot_tl_v OT_TL_CREQ 0
+put ot_tl_v OT_TL_CCS 0
+ot_tl_opstart
+c = ot_tl_hello tr sk
+if eq c 0
+c = ot_tl_shello tr sk
+end
+if eq c 0
+c = ot_tl_ee tr
+end
+if eq c 0
+c = ot_tl_certs tr
+end
+if eq c 0
+c = ot_tl_cv tr
+end
+if eq c 0
+c = ot_tl_sfin tr sk
+end
+if eq c 0
+c = ot_tl_cfin tr sk
+end
+for i ulong 640
+put sk i 0
+end
+for i ulong 104
+put tr i 0
+end
+if ne c 0
+r = ot_tl_fail ulong c
+ret c
+end
+put ot_tl_v OT_TL_ST OT_TL_OPEN
+ret 0
+end
+
+note ======== API ========
+note set the per-operation deadline (default 30 s)
+fn ot_tl_deadline ns long to void
+if gt ns 0
+put ot_tl_v OT_TL_DL ulong ns
+put ot_tl_v OT_TL_DLSET 1
+end
+end
+fn ot_tl_init to void
+if eq get ot_tl_v OT_TL_DLSET 0
+put ot_tl_v OT_TL_DL 30000000000
+end
+end
+note the trust store (a PEM bundle such as /etc/ssl/certs/ca-certificates.crt): certificates loaded or a negative error
+fn ot_tl_roots path view uchar * to long
+ret ot_x5_roots path
+end
+note connect-address override: an IPv4 literal used for the TCP connection while the certificate is still checked
+note against the host name; an empty view clears it
+fn ot_tl_via a view uchar * to bool
+x = new uchar 4 0
+if eq len a 0
+put ot_tl_v OT_TL_VIAN 0
+ret true
+end
+if or gt len a 64 not ot_dn_ipv4 a x
+ret false
+end
+for i ulong len a
+put ot_tl_viab i get a i
+end
+put ot_tl_v OT_TL_VIAN len a
+ret true
+end
+note resolve and connect: fd, or a negative code (see net.om; -110 timeout)
+fn ot_tl_tcp host view uchar * port ulong to long
+ot_tl_init
+ot_tl_opstart
+a = new uchar 4 0
+v = new uchar 64 0
+vn = get ot_tl_v OT_TL_VIAN
+if gt vn 0
+for i ulong vn
+put v i get ot_tl_viab i
+end
+if not ot_dn_ipv4 part v 0 vn a
+ret -1
+end
+else
+r = ot_dn_resolve host a
+if lt r 0
+ret r
+end
+end
+if or eq port 0 gt port 65535
+ret -22
+end
+ret ot_io_connect a port ot_tl_until
+end
+fn ot_tl_begin fd int host view uchar * alpn view uchar * to long
+ot_tl_init
+for i ulong 64
+if ne i OT_TL_DL
+if ne i OT_TL_DLSET
+if ne i OT_TL_VIAN
+put ot_tl_v i 0
+end
+end
+end
+end
+n = len host
+if gt n 0
+if eq get host sub n 1 46
+n = sub n 1
+end
+end
+if or eq n 0 gt n 253
+z = fclose fd
+ret 6
+end
+for i ulong n
+c = get host i
+if or le c 32 ge c 127
+z = fclose fd
+ret 6
+end
+put ot_tl_host i c
+end
+put ot_tl_v OT_TL_HOSTN n
+ip = new uchar 4 0
+put ot_tl_v OT_TL_SNI 1
+if ot_dn_ipv4 part host 0 n ip
+put ot_tl_v OT_TL_SNI 0
+end
+if or gt len alpn 255 eq len alpn 1
+z = fclose fd
+ret 6
+end
+for i ulong len alpn
+put ot_tl_alpn i get alpn i
+end
+put ot_tl_v OT_TL_ALPNN len alpn
+put ot_tl_v OT_TL_FD ulong fd
+note PSTATE.DIT (Arm FEAT_DIT): data-independent timing for the instructions that support it, for the rest of the
+note process (the GB10 lists dit in /proc/cpuinfo; a core without FEAT_DIT would stop with SIGILL here)
+od = dit 1
+c = ot_tl_hand
+k = scrub 1048576
+ret c
+end
+note resolve, TCP, TLS 1.3 handshake: 0 when the connection is open, else an error code (ot_tl_why)
+fn ot_tl_connect host view uchar * port ulong alpn view uchar * to int
+fd = ot_tl_tcp host port
+if lt fd 0
+put ot_tl_v OT_TL_ERR 1
+put ot_tl_v OT_TL_SYS ulong neg fd
+put ot_tl_v OT_TL_ST OT_TL_FAILED
+ret 1
+end
+ret int ot_tl_begin int fd host alpn
+end
+note TLS on an already connected descriptor (STARTTLS); the descriptor is closed on failure
+fn ot_tl_start fd int host view uchar * alpn view uchar * to int
+ret int ot_tl_begin fd host alpn
+end
+note send all of d as application data; false on any failure (then ot_tl_err says why)
+fn ot_tl_write d view uchar * to bool
+if ne get ot_tl_v OT_TL_ST OT_TL_OPEN
+ret false
+end
+ot_tl_opstart
+n = len d
+p = ulong 0
+lim = get ot_tl_v OT_TL_RSL
+while lt p n bound 9223372036854775807
+m = sub n p
+if gt m lim
+m = lim
+end
+if ge get ot_tl_v OT_TL_WSEQ 16777216
+if not ot_tl_keyupd 0
+r = ot_tl_fail 23
+ret false
+end
+end
+if not ot_tl_wrec 23 part d p m
+r = ot_tl_fail 23
+ret false
+end
+p = add p m
+end
+k = scrub 131072
+ret true
+end
+note read application data into b: bytes read (> 0), 0 after the peer's close_notify, or -code on failure
+note (a stream that ends without close_notify is -3: truncation is an error, never end of data)
+fn ot_tl_read b edit uchar * to long
+st = get ot_tl_v OT_TL_ST
+if eq st OT_TL_PEERCLOSED
+ret 0
+end
+if ne st OT_TL_OPEN
+ret long neg ulong 22
+end
+if eq len b 0
+ret 0
+end
+ot_tl_opstart
+r = ot_tl_read1 b
+k = scrub 131072
+ret r
+end
+fn ot_tl_read1 b edit uchar * to long
+while true bound 9223372036854775807
+ps = get ot_tl_v OT_TL_PS
+pe = get ot_tl_v OT_TL_PE
+if lt ps pe
+m = sub pe ps
+if gt m len b
+m = len b
+end
+for i ulong m
+put b i get ot_tl_pend add ps i
+put ot_tl_pend add ps i 0
+end
+put ot_tl_v OT_TL_PS add ps m
+ret long m
+end
+c = ot_tl_pump
+if eq c OT_TL_EOF
+if eq get ot_tl_v OT_TL_ST OT_TL_PEERCLOSED
+ret 0
+end
+r = ot_tl_fail 3
+ret -3
+end
+if lt c 0
+r = ot_tl_fail ot_tl_code c
+ret c
+end
+end
+ret -20
+end
+note process one record after the handshake: application data goes to ot_tl_pend; handshake messages are
+note NewSessionTicket (ignored: no resumption) and KeyUpdate; anything else is unexpected (renegotiation does not
+note exist in TLS 1.3: a ClientHello, ServerHello or HelloRequest here is refused). 0 or a negative result.
+fn ot_tl_pump to long
+if ot_tl_qempty
+r = ot_tl_pump1
+if le r 0
+ret r
+end
+end
+h = ot_tl_rdhs
+if lt h 0
+ret h
+end
+if eq h 4
+ret 0
+end
+if eq h 24
+ret ot_tl_gotku
+end
+ret -21
+end
+note one record after the handshake: 0 application data now in ot_tl_pend, 1 handshake bytes now in ot_tl_hq, or -code
+fn ot_tl_pump1 to long
+rb = new uchar 16645 0
+t = ot_tl_rec rb
+if lt t 0
+ret t
+end
+m = get ot_tl_v OT_TL_RLEN
+if eq t 23
+for i ulong m
+put ot_tl_pend i get rb add 5 i
+put rb add 5 i 0
+end
+put ot_tl_v OT_TL_PS 0
+put ot_tl_v OT_TL_PE m
+ret 0
+end
+if or ne t 22 eq m 0
+ret -5
+end
+for i ulong m
+put ot_tl_hq i get rb add 5 i
+end
+put ot_tl_v OT_TL_QS 0
+put ot_tl_v OT_TL_QE m
+ret 1
+end
+note KeyUpdate (RFC 8446 4.6.3): update the read key; when asked, answer with our own KeyUpdate
+fn ot_tl_gotku to long
+if ne get ot_tl_v OT_TL_HLEN 1
+ret -6
+end
+req = ot_tl_h8 0
+if gt req 1
+ret -9
+end
+if not ot_tl_qempty
+ret -5
+end
+if not ot_tl_rotate 0
+ret -20
+end
+if eq req 1
+if not ot_tl_keyupd 0
+ret -23
+end
+end
+ret 0
+end
+note send KeyUpdate(request) and rotate our write key
+fn ot_tl_keyupd req ulong to bool
+b = new uchar 1 0
+put b 0 uchar req
+if not ot_tl_wrhs 24 b
+ret false
+end
+ret ot_tl_rotate 1
+end
+note application_traffic_secret_N+1 = HKDF-Expand-Label(application_traffic_secret_N, "traffic upd", "", 32)
+fn ot_tl_rotate dir ulong to bool
+s = new uchar 64 0
+for i ulong 64
+if eq dir 0
+put s i get ot_tl_rs i
+else
+put s i get ot_tl_ws i
+end
+end
+x = new uchar 32 0
+ok = ot_tl_expl s ot_tl_t_upd x
+for i ulong 32
+put s i get x i
+put x i 0
+end
+ok2 = ot_tl_keys dir s
+ot_tl_zero64 s
+ret and ok ok2
+end
+note send close_notify, close the descriptor, overwrite the keys
+fn ot_tl_close to void
+ot_tl_opstart
+st = get ot_tl_v OT_TL_ST
+if or eq st OT_TL_OPEN eq st OT_TL_PEERCLOSED
+ok = ot_tl_sendalert 0
+end
+ot_tl_shut
+put ot_tl_v OT_TL_ST OT_TL_CLOSED
+k = scrub 131072
+end
+fn ot_tl_err to int
+ret int get ot_tl_v OT_TL_ERR
+end
+note the error code of the last failure as text (o gets at most 128 bytes); returns the length
+text ot_tl_e0 "no error"
+text ot_tl_e1 "cannot resolve or connect to the server"
+text ot_tl_e2 "timed out"
+text ot_tl_e3 "the connection ended early (truncated record or stream without close_notify)"
+text ot_tl_e4 "record too large (record_overflow)"
+text ot_tl_e5 "unexpected message"
+text ot_tl_e6 "malformed handshake message (decode_error)"
+text ot_tl_e7 "record authentication failed (bad_record_mac)"
+text ot_tl_e8 "server does not speak TLS 1.3; refusing to downgrade (protocol_version)"
+text ot_tl_e9 "illegal parameter from the server"
+text ot_tl_e10 "no common parameters (handshake_failure; HelloRetryRequest is not supported)"
+text ot_tl_e11 "server sent an extension the client did not offer"
+text ot_tl_e12 "certificate does not match the host name"
+text ot_tl_e13 "certificate expired or not yet valid"
+text ot_tl_e14 "certificate not issued by a trusted root"
+text ot_tl_e15 "certificate invalid (signature, encoding or constraints)"
+text ot_tl_e16 "CertificateVerify signature invalid"
+text ot_tl_e17 "server Finished verification failed"
+text ot_tl_e18 "the server sent a fatal alert"
+text ot_tl_e19 "no randomness from the system"
+text ot_tl_e20 "internal error"
+text ot_tl_e21 "post-handshake message refused (renegotiation does not exist in TLS 1.3)"
+text ot_tl_e22 "not connected"
+text ot_tl_e23 "write failed"
+text ot_tl_e24 "certificate uses an unsupported algorithm, key or critical extension"
+fn ot_tl_why o edit uchar 128 to ulong
+c = get ot_tl_v OT_TL_ERR
+if eq c 0
+ret ot_tl_cpy o ot_tl_e0
+end
+if eq c 1
+ret ot_tl_cpy o ot_tl_e1
+end
+if eq c 2
+ret ot_tl_cpy o ot_tl_e2
+end
+if eq c 3
+ret ot_tl_cpy o ot_tl_e3
+end
+if eq c 4
+ret ot_tl_cpy o ot_tl_e4
+end
+if eq c 5
+ret ot_tl_cpy o ot_tl_e5
+end
+if eq c 6
+ret ot_tl_cpy o ot_tl_e6
+end
+if eq c 7
+ret ot_tl_cpy o ot_tl_e7
+end
+if eq c 8
+ret ot_tl_cpy o ot_tl_e8
+end
+if eq c 9
+ret ot_tl_cpy o ot_tl_e9
+end
+if eq c 10
+ret ot_tl_cpy o ot_tl_e10
+end
+if eq c 11
+ret ot_tl_cpy o ot_tl_e11
+end
+ret ot_tl_why2 o c
+end
+fn ot_tl_why2 o edit uchar 128 c ulong to ulong
+if eq c 12
+ret ot_tl_cpy o ot_tl_e12
+end
+if eq c 13
+ret ot_tl_cpy o ot_tl_e13
+end
+if eq c 14
+ret ot_tl_cpy o ot_tl_e14
+end
+if eq c 15
+ret ot_tl_cpy o ot_tl_e15
+end
+if eq c 16
+ret ot_tl_cpy o ot_tl_e16
+end
+if eq c 17
+ret ot_tl_cpy o ot_tl_e17
+end
+if eq c 18
+ret ot_tl_cpy o ot_tl_e18
+end
+if eq c 19
+ret ot_tl_cpy o ot_tl_e19
+end
+if eq c 21
+ret ot_tl_cpy o ot_tl_e21
+end
+if eq c 22
+ret ot_tl_cpy o ot_tl_e22
+end
+if eq c 23
+ret ot_tl_cpy o ot_tl_e23
+end
+if eq c 24
+ret ot_tl_cpy o ot_tl_e24
+end
+ret ot_tl_cpy o ot_tl_e20
+end
+fn ot_tl_cpy o edit uchar 128 t view uchar * to ulong
+n = len t
+if gt n 128
+n = 128
+end
+for i ulong n
+put o i get t i
+end
+ret n
+end
+note the alert description received from the server (valid when ot_tl_err is 18)
+fn ot_tl_alertrecv to int
+ret int get ot_tl_v OT_TL_ALERT
+end
+note the negotiated cipher suite and CertificateVerify scheme (for logs and tests)
+fn ot_tl_suite to ulong
+ret get ot_tl_v OT_TL_SUITE
+end
+fn ot_tl_scheme to ulong
+ret get ot_tl_v OT_TL_SCHEME
+end
+note the handshake transcript hash (SHA-256 through the server Finished) of the current connection
+fn ot_tl_thash o edit uchar 32 to void
+for i ulong 32
+put o i get ot_tl_thg i
+end
+end

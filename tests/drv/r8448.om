@@ -1,0 +1,564 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/r8448.om: replay of RFC 8448 section 3 ("Simple 1-RTT Handshake") byte for byte.
+note The client (src/tls.om, with the test hooks of tests/tlshook.om) is given the trace's ClientHello and X25519 private
+note key, and pinned to the trace's server certificate (it has no subjectAltName and is RSA-1024: the replay lowers
+note ot_rsa_minbits to 1024; it does not touch name or path validation, which other tests cover). A forked replay server
+note sends the trace's server records unchanged and compares every byte the client sends with the trace:
+note   the ClientHello record, the client Finished record, the client application data record (the trace's 50-byte
+note   payload) and the client close_notify record.
+note The client must also decrypt the server's records (EncryptedExtensions..Finished, NewSessionTicket, application
+note data) and return exactly the trace's 50-byte server payload, and its four traffic secrets must equal the trace's.
+note usage: build/drv_r8448 tests/vectors/rfc8448/rfc8448.txt
+global rf_t uchar 1048576
+global rf_v ulong 16
+global rf_rec uchar 65536
+global rf_off ulong 64
+global rf_sec uchar 256
+text rf_s3 "3.  Simple 1-RTT Handshake"
+text rf_s4 "4.  Resumed 0-RTT Handshake"
+text rf_ckey "{client}  create an ephemeral x25519 key pair:"
+text rf_priv "private key ("
+text rf_cch "{client}  construct a ClientHello handshake message:"
+text rf_chm "ClientHello ("
+text rf_scert "{server}  construct a Certificate handshake message:"
+text rf_certm "Certificate ("
+text rf_chs "{client}  send handshake record:"
+text rf_shs "{server}  send handshake record:"
+text rf_cap "{client}  send application_data record:"
+text rf_sap "{server}  send application_data record:"
+text rf_cal "{client}  send alert record:"
+text rf_sal "{server}  send alert record:"
+text rf_complete "complete record ("
+text rf_payload "payload ("
+text rf_d1 "derive secret \"tls13 c hs traffic\":"
+text rf_d2 "derive secret \"tls13 s hs traffic\":"
+text rf_d3 "derive secret \"tls13 c ap traffic\":"
+text rf_d4 "derive secret \"tls13 s ap traffic\":"
+text rf_exp "expanded ("
+text rf_host "server"
+text rf_via "127.0.0.1"
+text rf_none ""
+text rf_ok "PASS r8448 cases="
+text rf_bad "FAIL r8448 step="
+text rf_nl "\n"
+text rf_s_ch "FAIL ClientHello record differs from the trace\n"
+text rf_s_cf "FAIL client Finished record differs from the trace\n"
+text rf_s_ca "FAIL client application data record differs from the trace\n"
+text rf_s_cl "FAIL client close_notify record differs from the trace\n"
+text rf_s_sec "FAIL a traffic secret differs from the trace: "
+text rf_s_conn "FAIL the client did not complete the handshake: error "
+text rf_s_read "FAIL the client did not return the server's payload\n"
+text rf_s_srv "FAIL replay server status "
+text rf_s_parse "FAIL cannot find a trace item: "
+text rf_colon "):"
+
+fn rf_say t view uchar * to void
+k = write 1 t 0 len t
+end
+fn rf_num n ulong to void
+d = new uchar 24 0
+v = n
+i = ulong 24
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+k = write 1 d i sub 24 i
+end
+note ---- locating text in the trace ----
+fn rf_at p ulong t view uchar * to bool
+n = get rf_v 0
+if gt add p len t n
+ret false
+end
+for i ulong len t
+if ne get rf_t add p i get t i
+ret false
+end
+end
+ret true
+end
+note position just after the first occurrence of t at or after p, before e; 0 when absent
+fn rf_find p ulong e ulong t view uchar * to ulong
+q = p
+while lt q e bound 9223372036854775807
+if rf_at q t
+ret add q len t
+end
+q = add q 1
+end
+ret 0
+end
+note after label "NAME (N octets):" at p: N hex bytes into rf_rec[o..]; returns N, or 0
+fn rf_hex p ulong o ulong to ulong
+n = get rf_v 0
+q = p
+v = ulong 0
+while lt q n bound 100
+c = get rf_t q
+if or lt c 48 gt c 57
+break
+end
+v = add mul v 10 ulong sub c 48
+q = add q 1
+end
+q = rf_find q n rf_colon
+if eq q 0
+ret 0
+end
+k = ulong 0
+while and lt k v lt add q 1 n bound 9223372036854775807
+x = rf_tok q
+if lt x 256
+put rf_rec add o k uchar x
+k = add k 1
+q = add q 2
+else
+q = add q 1
+end
+end
+if ne k v
+ret 0
+end
+ret v
+end
+note the value of a whitespace-delimited two-hex-digit token at q, or 256 when there is none
+fn rf_tok q ulong to ulong
+n = get rf_v 0
+a = rf_hv get rf_t q
+b = rf_hv get rf_t add q 1
+if or ge a 16 ge b 16
+ret 256
+end
+if not rf_isws get rf_t sub q 1
+ret 256
+end
+if lt add q 2 n
+if not rf_isws get rf_t add q 2
+ret 256
+end
+end
+ret add mul a 16 b
+end
+fn rf_isws c uchar to bool
+ret or eq c 32 eq c 10
+end
+fn rf_hv c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+if and ge c 97 le c 102
+ret add 10 ulong sub c 97
+end
+ret 16
+end
+note item: the k-th (1-based) occurrence of heading h in section 3, then the item label lab after it, its bytes at
+note rf_rec[o..]; returns the length (0: not found)
+fn rf_item h view uchar * k ulong lab view uchar * o ulong to ulong
+s = get rf_v 1
+e = get rf_v 2
+p = s
+for i ulong k
+p = rf_find p e h
+if eq p 0
+ret 0
+end
+end
+q = rf_find p e lab
+if eq q 0
+ret 0
+end
+ret rf_hex q o
+end
+
+note ---- the replay server (child process) ----
+note slots: 0 CH record, 1 server SH record, 2 server flight record, 3 client Finished record, 4 NewSessionTicket record,
+note 5 client app data record, 6 server app data record, 7 client alert record, 8 server alert record;
+note rf_off[2i] = offset in rf_rec, rf_off[2i+1] = length
+fn rf_slot i ulong o ulong n ulong to void
+put rf_off mul i 2 o
+put rf_off add mul i 2 1 n
+end
+fn rf_send fd int i ulong to bool
+o = get rf_off mul i 2
+n = get rf_off add mul i 2 1
+b = new uchar 65536 0
+for j ulong n
+put b j get rf_rec add o j
+end
+p = ulong 0
+while lt p n bound 100000
+k = send fd b p sub n p 0
+if le k 0
+ret false
+end
+p = add p ulong k
+end
+ret true
+end
+fn rf_expect fd int i ulong to bool
+o = get rf_off mul i 2
+n = get rf_off add mul i 2 1
+b = new uchar 65536 0
+p = ulong 0
+t0 = monons
+while lt p n bound 100000
+k = recv fd b p sub n p 0
+if le k 0
+ret false
+end
+p = add p ulong k
+end
+for j ulong n
+if ne get b j get rf_rec add o j
+ret false
+end
+end
+ret true
+end
+fn rf_server lfd int to void
+fd = accept lfd 0
+if lt fd 0
+exit 10
+end
+f = int fd
+if not rf_expect f 0
+exit 11
+end
+if not and rf_send f 1 rf_send f 2
+exit 12
+end
+if not rf_expect f 3
+exit 13
+end
+if not rf_send f 4
+exit 14
+end
+if not rf_expect f 5
+exit 15
+end
+if not rf_send f 6
+exit 16
+end
+if not rf_expect f 7
+exit 17
+end
+ok = rf_send f 8
+exit 0
+end
+
+note ---- trace extraction ----
+fn rf_extract to ulong
+o = ulong 0
+n = rf_item rf_chs 1 rf_complete o
+rf_slot 0 o n
+o = add o n
+if eq n 0
+ret 1
+end
+n = rf_item rf_shs 1 rf_complete o
+rf_slot 1 o n
+o = add o n
+if eq n 0
+ret 2
+end
+n = rf_item rf_shs 2 rf_complete o
+rf_slot 2 o n
+o = add o n
+if eq n 0
+ret 3
+end
+n = rf_item rf_chs 2 rf_complete o
+rf_slot 3 o n
+o = add o n
+if eq n 0
+ret 4
+end
+n = rf_item rf_shs 3 rf_complete o
+rf_slot 4 o n
+o = add o n
+if eq n 0
+ret 5
+end
+ret rf_extract2 o
+end
+fn rf_extract2 p ulong to ulong
+o = p
+n = rf_item rf_cap 1 rf_complete o
+rf_slot 5 o n
+o = add o n
+if eq n 0
+ret 6
+end
+n = rf_item rf_sap 1 rf_complete o
+rf_slot 6 o n
+o = add o n
+if eq n 0
+ret 7
+end
+n = rf_item rf_cal 1 rf_complete o
+rf_slot 7 o n
+o = add o n
+if eq n 0
+ret 8
+end
+n = rf_item rf_sal 1 rf_complete o
+rf_slot 8 o n
+o = add o n
+if eq n 0
+ret 9
+end
+note payloads: 9 client app payload, 10 server app payload; 11 ClientHello message; 12 private key; 13 Certificate
+n = rf_item rf_cap 1 rf_payload o
+rf_slot 9 o n
+o = add o n
+n = rf_item rf_sap 1 rf_payload o
+rf_slot 10 o n
+o = add o n
+n = rf_item rf_cch 1 rf_chm o
+rf_slot 11 o n
+o = add o n
+n = rf_item rf_ckey 1 rf_priv o
+rf_slot 12 o n
+o = add o n
+n = rf_item rf_scert 1 rf_certm o
+rf_slot 13 o n
+o = add o n
+ret rf_extract3 o
+end
+fn rf_extract3 p ulong to ulong
+o = p
+n = rf_item rf_d1 1 rf_exp o
+rf_slot 14 o n
+o = add o n
+n = rf_item rf_d2 1 rf_exp o
+rf_slot 15 o n
+o = add o n
+n = rf_item rf_d3 1 rf_exp o
+rf_slot 16 o n
+o = add o n
+n = rf_item rf_d4 1 rf_exp o
+rf_slot 17 o n
+for i ulong 9
+if eq get rf_off add mul add 9 i 2 1 0
+ret add 10 i
+end
+end
+ret 0
+end
+note copy slot i into b; its length
+fn rf_get i ulong b edit uchar 65536 to ulong
+o = get rf_off mul i 2
+n = get rf_off add mul i 2 1
+for j ulong n
+put b j get rf_rec add o j
+end
+ret n
+end
+
+note ---- the client (parent) ----
+fn rf_client port ulong to ulong
+s = rf_setup
+if ne s 0
+ret s
+end
+ok = ot_tl_via rf_via
+c = ot_tl_connect rf_host port rf_none
+if ne c 0
+rf_say rf_s_conn
+rf_num ulong c
+rf_say rf_nl
+ret 21
+end
+r = rf_secrets
+if ne r 0
+ret r
+end
+r = rf_appdata
+ot_tl_close
+ret r
+end
+note the trace's ClientHello and private key, the pinned certificate, secret recording, RSA-1024 allowed
+fn rf_setup to ulong
+b = new uchar 65536 0
+k = new uchar 65536 0
+n = rf_get 11 b
+m = rf_get 12 k
+if or lt n 4 ne m 32
+ret 20
+end
+pk = new uchar 32 0
+for i ulong 32
+put pk i get k i
+end
+ot_th_setch part b 4 sub n 4 pk
+n = rf_get 13 b
+note Certificate message: header 4, context length 1 (0), list length 3, entry length 3, DER
+cl = or or shl ulong get b 8 16 shl ulong get b 9 8 ulong get b 10
+ot_th_pin part b 11 cl
+ot_th_keylog true
+put ot_rsa_minbits 0 1024
+ret 0
+end
+note send the trace's client payload, then the next read must return exactly the trace's server payload
+fn rf_appdata to ulong
+b = new uchar 65536 0
+k = new uchar 65536 0
+n = rf_get 9 b
+if not ot_tl_write part b 0 n
+ret 22
+end
+x = ot_tl_read k
+m = rf_get 10 b
+if ne x long m
+rf_say rf_s_read
+ret 23
+end
+for i ulong m
+if ne get k i get b i
+rf_say rf_s_read
+ret 23
+end
+end
+ret 0
+end
+note the four traffic secrets recorded by the test hook against the trace
+fn rf_secrets to ulong
+b = new uchar 65536 0
+for w ulong 4
+n = rf_get add 14 w b
+if ne n 32
+ret 24
+end
+for i ulong 32
+if ne get b i get ot_th_sec add mul add w 1 64 i
+rf_say rf_s_sec
+rf_num add w 1
+rf_say rf_nl
+ret 25
+end
+end
+end
+ret 0
+end
+
+fn rf_listen pa edit ulong 1 to long
+sa = new uchar 16 0
+rnd = new uchar 2 0
+for tries ulong 50
+k = random rnd 0 2 0
+pt = add 30000 rem or shl ulong get rnd 0 8 ulong get rnd 1 20000
+put sa 0 2
+put sa 2 uchar shr pt 8
+put sa 3 uchar and pt 255
+put sa 4 127
+put sa 7 1
+fd = socknew 2 524289 0
+b = bind int fd sa 0 16
+if eq b 0
+if eq listen int fd 4 0
+put pa 0 pt
+ret fd
+end
+end
+z = fclose int fd
+end
+ret -1
+end
+fn main to int
+if lt argcnt 2
+ret 2
+end
+x = rf_load
+if ne x 0
+rf_say rf_s_parse
+rf_num x
+rf_say rf_nl
+ret 1
+end
+pa = new ulong 1 0
+lfd = rf_listen pa
+if lt lfd 0
+ret 3
+end
+pid = fork
+if eq pid 0
+rf_server int lfd
+exit 99
+end
+z = fclose int lfd
+ot_tl_deadline 10000000000
+c = rf_client get pa 0
+ret rf_report c rf_reap pid
+end
+note read the trace named by argument 1 and extract every item; 0 or the missing item's number
+fn rf_load to ulong
+pb = new uchar 4096 0
+k = argread 1 pb 0 4096
+if le k 0
+ret 100
+end
+fd = fopen pb 0 ulong k 0 0
+if lt fd 0
+ret 101
+end
+n = ulong 0
+while lt n len rf_t bound 100000
+r = read int fd rf_t n sub len rf_t n
+if le r 0
+break
+end
+n = add n ulong r
+end
+z = fclose int fd
+put rf_v 0 n
+s = rf_find 0 n rf_s3
+s = rf_find s n rf_s3
+e = rf_find s n rf_s4
+if or eq s 0 eq e 0
+ret 102
+end
+put rf_v 1 s
+put rf_v 2 e
+ret rf_extract
+end
+fn rf_reap pid long to ulong
+b = new uchar 4 0
+w = waitpid int pid b 0 4 0
+st = or ulong get b 0 shl ulong get b 1 8
+if ne and st 127 0
+ret add 200 and st 127
+end
+ret and shr st 8 255
+end
+fn rf_report c ulong code ulong to int
+if and eq c 0 eq code 0
+rf_say rf_ok
+rf_num 18
+rf_say rf_nl
+ret 0
+end
+rf_say rf_bad
+rf_num c
+rf_say rf_nl
+rf_say rf_s_srv
+rf_num code
+rf_say rf_nl
+if eq code 11
+rf_say rf_s_ch
+end
+if eq code 13
+rf_say rf_s_cf
+end
+if eq code 15
+rf_say rf_s_ca
+end
+if eq code 17
+rf_say rf_s_cl
+end
+ret 1
+end

@@ -1,0 +1,55 @@
+note omtls benchmark (not a test driver): ot_ae_seal throughput over 1 MiB for ChaCha20-Poly1305 (alg 3) and
+note AES-128-GCM (alg 1), and X25519 (ot_x25_mul) operations per second. Wall time from monons.
+note Output: one line per figure, "bench NAME bytes_or_ops=N reps=R ns=T per_second=P".
+text ot_syb_b "bench "
+text ot_syb_n " n="
+text ot_syb_r " reps="
+text ot_syb_t " ns="
+text ot_syb_p " per_second="
+text ot_syb_cp "chacha20-poly1305-seal-bytes"
+text ot_syb_gc "aes-128-gcm-seal-bytes"
+text ot_syb_x "x25519-ops"
+text ot_syb_nl "\n"
+fn ot_syb_out nm view uchar * n ulong reps ulong ns ulong to void
+ot_sy_put ot_syb_b
+ot_sy_put nm
+ot_sy_put ot_syb_n
+ot_sy_num n
+ot_sy_put ot_syb_r
+ot_sy_num reps
+ot_sy_put ot_syb_t
+ot_sy_num ns
+ot_sy_put ot_syb_p
+ot_sy_num div mul mul n reps 1000 div ns 1000000
+ot_sy_put ot_syb_nl
+end
+fn ot_syb_ae alg ulong buf edit uchar * reps ulong to ulong
+kn = new uchar 44 7
+aad = new uchar 13 1
+t0 = monons
+j = ulong 0
+while lt j reps bound 1000000
+ot_ae_seal alg kn aad buf
+j = add j 1
+end
+ret ulong sub monons t0
+end
+fn main to int
+buf = new uchar 1048592 5
+ns = ot_syb_ae 3 buf 16
+ot_syb_out ot_syb_cp 1048576 16 ns
+ns = ot_syb_ae 1 buf 4
+ot_syb_out ot_syb_gc 1048576 4 ns
+o = new uchar 32 0
+k = new uchar 32 3
+u = new uchar 32 9
+t0 = monons
+j = ulong 0
+while lt j 2000 bound 2001
+ot_x25_mul o k u
+j = add j 1
+end
+ns = ulong sub monons t0
+ot_syb_out ot_syb_x 1 2000 ns
+ret 0
+end

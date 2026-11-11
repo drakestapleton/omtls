@@ -1,0 +1,8 @@
+vendor/omega-mcp/sha256-om2.om
+src/ct/cmp.om
+src/ct/s5.om
+src/s5.om
+src/hmac.om
+src/hkdf.om
+src/ec.om
+tests/drv/ecdsa.om

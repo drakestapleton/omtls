@@ -1,0 +1,902 @@
+note SPDX-License-Identifier: Apache-2.0
+note gate.om: the omtls gate. Build: build/boot gate (units/gate.list). Run from the repository root:
+note   build/gate [GATE-FILE]        (default tests/GATE)
+note First it reads PIN (the one place the compiler pin is written: "omega-mv <40 hex>" then "omc-sha256 <64 hex>")
+note and checks that ./omc has that sha256 (exit 2, "NOT_RUN", otherwise). Then it runs the steps of the
+note gate file in order, one per line ("note" lines and blank lines skipped):
+note   build UNIT                    build/boot UNIT must exit 0
+note   run UNIT EXIT PREFIX ARGS...  build/UNIT ARGS... must exit EXIT and its last stdout line must start with PREFIX
+note                                 ("-" for no line check); stdin is /dev/null
+note   mut NAME UNIT MUTFILE ARGS... build/boot UNIT MUTFILE NAME must exit 0, then build/UNIT.mut ARGS... must NOT
+note                                 exit 0 (the mutant is killed); a trap or signal also kills it
+note   ctscan UNIT                   build/boot UNIT, then the emitted AArch64 words must contain no conditional branch
+note                                 (B.cond, CBZ, CBNZ, TBZ, TBNZ), no UDIV/SDIV, no register-offset load or store and no
+note                                 indirect branch (BR/BLR: the trap path); see README "Constant time"
+note   ctmut NAME UNIT MUTFILE       the mutant built for a ctscan unit must be flagged by the scan
+note   pincheck                      no tracked file but PIN restates the pin: a whole hex word of 7 or more digits
+note                                 that is a prefix of the PIN revision or compiler sha256 is a finding (git ls-files)
+note Every child gets 3600 seconds; running out is a failure, never a pass (an alarm, not a capacity limit).
+note Output: one line per step, then "OMTLS GATE PASS steps=N mutants-killed=K/M" (exit 0) or "OMTLS GATE FAIL ..." (exit 1).
+const GT_LIMIT long 3600000000000
+global gt_file uchar 8388608
+global gt_buf uchar 8388608
+global gt_v ulong 64
+global gt_pk uchar 65536
+global gt_tok ulong 4096
+global gt_path uchar 8192
+global gt_pinv uchar 256
+global gt_list uchar 1048576
+text gt_pinf "PIN"
+text gt_pmv "omega-mv "
+text gt_psha "omc-sha256 "
+text gt_git "/usr/bin/git"
+text gt_lsf "ls-files"
+text gt_w_pincheck "pincheck"
+text gt_s_restate "FAIL pincheck: restates PIN: "
+text gt_omc "./omc"
+text gt_t_boot "build/boot"
+text gt_buildp "build/"
+text gt_mutsfx ".mut"
+text gt_defgate "tests/GATE"
+text gt_null "/dev/null"
+text gt_outf "build/gate.out"
+text gt_errf "build/gate.err"
+text gt_w_note "note"
+text gt_w_build "build"
+text gt_w_run "run"
+text gt_w_mut "mut"
+text gt_w_ctscan "ctscan"
+text gt_w_ctmut "ctmut"
+text gt_w_dash "-"
+text gt_nl "\n"
+text gt_sp " "
+text gt_s_pass "PASS "
+text gt_s_fail "FAIL "
+text gt_s_killed "KILLED "
+text gt_s_surv "SURVIVED "
+text gt_s_exit " exit="
+text gt_s_want " want="
+text gt_s_last " last="
+text gt_s_ct " words="
+text gt_s_cb " condbr="
+text gt_s_dv " div="
+text gt_s_rm " regmem="
+text gt_s_ib " indirect="
+text gt_s_bad "FAIL malformed gate line: "
+text gt_s_io "OMTLS GATE FAIL cannot read "
+text gt_s_notrun "OMTLS GATE NOT_RUN ./omc is not the compiler PIN names (or PIN is malformed)\n"
+text gt_s_final "OMTLS GATE "
+text gt_s_steps " steps="
+text gt_s_failed " failed="
+text gt_s_mk " mutants-killed="
+text gt_s_slash "/"
+
+note ---- output ----
+fn gt_say t view uchar * to void
+k = write 1 t 0 len t
+end
+fn gt_num n ulong to void
+d = new uchar 24 0
+i = ulong 24
+v = n
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+k = write 1 d i sub 24 i
+end
+fn gt_saytok t ulong to void
+note print token t of the current line (offsets in gt_tok)
+s = get gt_tok mul t 2
+e = get gt_tok add mul t 2 1
+k = write 1 gt_file s sub e s
+end
+fn gt_sayline to void
+k = write 1 gt_file get gt_v 20 sub get gt_v 21 get gt_v 20
+gt_say gt_nl
+end
+
+note ---- read a whole file into gt_buf (length gt_v[1]) from the path in gt_path (length gt_v[6]) ----
+fn gt_load to bool
+fd = fopen gt_path 0 get gt_v 6 0 0
+if lt fd 0
+ret false
+end
+n = ulong 0
+ok = true
+cap = len gt_buf
+while true bound 9223372036854775807
+if ge n cap
+ok = false
+break
+end
+k = read int fd gt_buf n sub cap n
+if eq k -4
+continue
+end
+if lt k 0
+ok = false
+break
+end
+if eq k 0
+break
+end
+n = add n ulong k
+end
+z = fclose int fd
+put gt_v 1 n
+ret ok
+end
+fn gt_pset t view uchar * to void
+for i ulong len t
+put gt_path i get t i
+end
+put gt_v 6 len t
+end
+fn gt_padd t view uchar * to void
+p = get gt_v 6
+for i ulong len t
+put gt_path add p i get t i
+end
+put gt_v 6 add p len t
+end
+fn gt_paddtok t ulong to void
+s = get gt_tok mul t 2
+e = get gt_tok add mul t 2 1
+p = get gt_v 6
+for i ulong sub e s
+put gt_path add p i get gt_file add s i
+end
+put gt_v 6 add p sub e s
+end
+
+note ---- the compiler pin: sha256 of ./omc with the vendored FIPS 180-4 unit ----
+fn gt_pinok to bool
+fd = fopen gt_omc 0 len gt_omc 0 0
+if lt fd 0
+ret false
+end
+c = new uchar 104 0
+b = new uchar 65536 0
+d = new uchar 32 0
+sha256_init c
+while true bound 9223372036854775807
+k = read int fd b 0 65536
+if eq k -4
+continue
+end
+if lt k 0
+z = fclose int fd
+ret false
+end
+if eq k 0
+break
+end
+sha256_update c part b 0 ulong k
+end
+z = fclose int fd
+sha256_final c d
+ret gt_pincmp d
+end
+fn gt_pincmp d view uchar 32 to bool
+hx = new uchar 16 0
+for i ulong 16
+if lt i 10
+put hx i uchar add 48 i
+else
+put hx i uchar add 87 i
+end
+end
+for i ulong 32
+v = get d i
+o = add 64 mul i 2
+hi = get hx ulong shr v 4
+lo = get hx ulong and v 15
+if or ne get gt_pinv o hi ne get gt_pinv add o 1 lo
+ret false
+end
+end
+ret true
+end
+note ---- PIN: exactly "omega-mv " + 40 hex, LF, "omc-sha256 " + 64 hex, LF; into gt_pinv[0..40) and [64..128) ----
+fn gt_ishex c uchar to bool
+ret or and ge c 48 le c 57 and ge c 97 le c 102
+end
+fn gt_loadpin to bool
+gt_pset gt_pinf
+if not gt_load
+ret false
+end
+if ne get gt_v 1 126
+ret false
+end
+for i ulong 9
+if ne get gt_buf i get gt_pmv i
+ret false
+end
+end
+for i ulong 11
+if ne get gt_buf add 50 i get gt_psha i
+ret false
+end
+end
+if or ne get gt_buf 49 10 ne get gt_buf 125 10
+ret false
+end
+for i ulong 40
+c = get gt_buf add 9 i
+if not gt_ishex c
+ret false
+end
+put gt_pinv i c
+end
+for i ulong 64
+c = get gt_buf add 61 i
+if not gt_ishex c
+ret false
+end
+put gt_pinv add 64 i c
+end
+ret true
+end
+note ---- pincheck: the tracked files (git ls-files) must not restate the pin ----
+fn gt_step_pincheck to bool
+gt_pkstart
+gt_pkt gt_git
+gt_pkt gt_lsf
+st = gt_exec
+if ne st 0
+ret gt_fail
+end
+gt_pset gt_outf
+if not gt_load
+ret gt_fail
+end
+n = get gt_v 1
+if gt n len gt_list
+ret gt_fail
+end
+for i ulong n
+put gt_list i get gt_buf i
+end
+bad = ulong 0
+files = ulong 0
+p = ulong 0
+while lt p n bound 9223372036854775807
+q = p
+while lt q n bound 9223372036854775807
+if eq get gt_list q 10
+break
+end
+q = add q 1
+end
+if gt q p
+files = add files 1
+bad = add bad gt_scanpin p q
+end
+p = add q 1
+end
+put gt_v 52 files
+if gt bad 0
+ret gt_fail
+end
+ret gt_pass
+end
+note one tracked path gt_list[p, q): its findings (PIN itself is the pin's one place and is skipped)
+fn gt_ispinpath p ulong q ulong to bool
+if ne sub q p 3
+ret false
+end
+a = and eq get gt_list p 80 eq get gt_list add p 1 73
+ret and a eq get gt_list add p 2 78
+end
+fn gt_scanpin p ulong q ulong to ulong
+if gt_ispinpath p q
+ret 0
+end
+put gt_v 6 sub q p
+for i ulong sub q p
+put gt_path i get gt_list add p i
+end
+if not gt_load
+ret 0
+end
+n = get gt_v 1
+bad = ulong 0
+i = ulong 0
+while lt i n bound 9223372036854775807
+e = gt_hexrun i n
+if gt e i
+if gt_restates i e n
+bad = add bad 1
+gt_say gt_s_restate
+k = write 1 gt_path 0 get gt_v 6
+gt_say gt_nl
+end
+i = e
+else
+i = add i 1
+end
+end
+ret bad
+end
+fn gt_isword c uchar to bool
+dg = and ge c 48 le c 57
+lo = and ge c 97 le c 122
+up = and ge c 65 le c 90
+ret or or dg lo or up eq c 95
+end
+note the end of the run of lowercase hex digits starting at i (i itself when there is none or i is inside a word)
+fn gt_hexrun i ulong n ulong to ulong
+if gt i 0
+c = get gt_buf sub i 1
+if gt_isword c
+ret i
+end
+end
+e = i
+while lt e n bound 9223372036854775807
+if not gt_ishex get gt_buf e
+break
+end
+e = add e 1
+end
+ret e
+end
+note a whole hex word of at least 7 digits that is a prefix of the PIN revision or of the compiler sha256
+fn gt_restates s ulong e ulong n ulong to bool
+l = sub e s
+if lt l 7
+ret false
+end
+if lt e n
+c = get gt_buf e
+if gt_isword c
+ret false
+end
+end
+ret or gt_prefix s l 0 40 gt_prefix s l 64 64
+end
+fn gt_prefix s ulong l ulong o ulong m ulong to bool
+if gt l m
+ret false
+end
+for i ulong l
+if ne get gt_buf add s i get gt_pinv add o i
+ret false
+end
+end
+ret true
+end
+
+note ---- tokens of the current line [gt_v20, gt_v21) into gt_tok; count in gt_v[22] ----
+fn gt_tokens to void
+s = get gt_v 20
+e = get gt_v 21
+n = ulong 0
+p = s
+while lt p e bound 9223372036854775807
+while lt p e bound 9223372036854775807
+if ne get gt_file p 32
+break
+end
+p = add p 1
+end
+if ge p e
+break
+end
+q = p
+while lt q e bound 9223372036854775807
+if eq get gt_file q 32
+break
+end
+q = add q 1
+end
+put gt_tok mul n 2 p
+put gt_tok add mul n 2 1 q
+n = add n 1
+p = q
+end
+put gt_v 22 n
+end
+fn gt_tokis t ulong w view uchar * to bool
+s = get gt_tok mul t 2
+e = get gt_tok add mul t 2 1
+if ne sub e s len w
+ret false
+end
+for i ulong len w
+if ne get gt_file add s i get w i
+ret false
+end
+end
+ret true
+end
+fn gt_tokint t ulong to ulong
+s = get gt_tok mul t 2
+e = get gt_tok add mul t 2 1
+v = ulong 0
+for i ulong sub e s
+c = get gt_file add s i
+if or lt c 48 gt c 57
+ret 999999
+end
+v = add mul v 10 ulong sub c 48
+if gt v 999999
+ret 999999
+end
+end
+ret v
+end
+
+note ---- packet building in gt_pk (length gt_v[14], count gt_v[15]) ----
+fn gt_pkstart to void
+put gt_v 14 2
+put gt_v 15 0
+end
+fn gt_pkdone to void
+n = get gt_v 15
+put gt_pk 0 uchar and n 255
+put gt_pk 1 uchar shr n 8
+end
+fn gt_pkhead to ulong
+p = get gt_v 14
+put gt_v 15 add get gt_v 15 1
+ret p
+end
+fn gt_pkset p ulong n ulong to void
+put gt_pk p uchar and n 255
+put gt_pk add p 1 uchar shr n 8
+put gt_v 14 add add p 2 n
+end
+fn gt_pkt t view uchar * to void
+p = gt_pkhead
+for i ulong len t
+put gt_pk add add p 2 i get t i
+end
+gt_pkset p len t
+end
+fn gt_pktok t ulong to void
+s = get gt_tok mul t 2
+e = get gt_tok add mul t 2 1
+p = gt_pkhead
+for i ulong sub e s
+put gt_pk add add p 2 i get gt_file add s i
+end
+gt_pkset p sub e s
+end
+fn gt_pkpath to void
+p = gt_pkhead
+for i ulong get gt_v 6
+put gt_pk add add p 2 i get gt_path i
+end
+gt_pkset p get gt_v 6
+end
+fn gt_pkbin t ulong mut bool to void
+note "build/UNIT" (or "build/UNIT.mut") from token t
+gt_pset gt_buildp
+gt_paddtok t
+if mut
+gt_padd gt_mutsfx
+end
+gt_pkpath
+end
+
+fn gt_le4 b view uchar 4 to ulong
+lo = or ulong get b 0 shl ulong get b 1 8
+hi = or shl ulong get b 2 16 shl ulong get b 3 24
+ret or lo hi
+end
+fn gt_word o ulong to ulong
+lo = or ulong get gt_buf o shl ulong get gt_buf add o 1 8
+hi = or shl ulong get gt_buf add o 2 16 shl ulong get gt_buf add o 3 24
+ret or lo hi
+end
+note ---- run the packet with stdin /dev/null, stdout build/gate.out, stderr build/gate.err; exit status,
+note      1000+signal, 2000 timeout, 3000 I/O ----
+fn gt_exec to ulong
+gt_pkdone
+fi = fopen gt_null 0 len gt_null 0 0
+fo = fopen gt_outf 0 len gt_outf 577 420
+fe = fopen gt_errf 0 len gt_errf 577 420
+if or or lt fi 0 lt fo 0 lt fe 0
+ret 3000
+end
+pid = fork
+if lt pid 0
+ret 3000
+end
+if eq pid 0
+if lt dupfd int fi 0 0 0
+exit 126
+end
+if lt dupfd int fo 1 0 0
+exit 126
+end
+if lt dupfd int fe 2 0 0
+exit 126
+end
+r = execprog gt_pk 0 get gt_v 14
+exit 127
+end
+z = fclose int fi
+z = fclose int fo
+z = fclose int fe
+b = new uchar 4 0
+t0 = monons
+while true bound 9223372036854775807
+w = waitpid int pid b 0 4 1
+if eq w pid
+st = gt_le4 b
+if eq and st 127 0
+ret and shr st 8 255
+end
+ret add 1000 and st 127
+end
+if lt w 0
+if ne w -4
+ret 3000
+end
+end
+if gt sub monons t0 GT_LIMIT
+r = killpid int pid 9
+w = waitpid int pid b 0 4 0
+ret 2000
+end
+r = sleepns 2000000
+end
+ret 3000
+end
+
+note ---- last nonempty line of build/gate.out into gt_buf[gt_v30, gt_v31) ----
+fn gt_lastline to void
+gt_pset gt_outf
+put gt_v 30 0
+put gt_v 31 0
+if not gt_load
+ret
+end
+e = get gt_v 1
+while gt e 0 bound 9223372036854775807
+if ne get gt_buf sub e 1 10
+break
+end
+e = sub e 1
+end
+s = e
+while gt s 0 bound 9223372036854775807
+if eq get gt_buf sub s 1 10
+break
+end
+s = sub s 1
+end
+put gt_v 30 s
+put gt_v 31 e
+end
+fn gt_lastprefix t ulong to bool
+s = get gt_tok mul t 2
+e = get gt_tok add mul t 2 1
+ls = get gt_v 30
+lz = get gt_v 31
+if gt sub e s sub lz ls
+ret false
+end
+for i ulong sub e s
+if ne get gt_file add s i get gt_buf add ls i
+ret false
+end
+end
+ret true
+end
+fn gt_saylast to void
+k = write 1 gt_buf get gt_v 30 sub get gt_v 31 get gt_v 30
+end
+fn gt_sayerr to void
+gt_pset gt_errf
+if gt_load
+k = write 1 gt_buf 0 get gt_v 1
+end
+end
+
+note ---- build/boot UNIT [MUTFILE NAME] ----
+fn gt_boot unit ulong mutfile ulong name ulong mut bool to ulong
+gt_pkstart
+gt_pkt gt_t_boot
+gt_pktok unit
+if mut
+gt_pktok mutfile
+gt_pktok name
+end
+ret gt_exec
+end
+
+note ---- scan build/UNIT (or .mut) for the forbidden instruction classes; counts in gt_v[40..44] ----
+fn gt_scan unit ulong mut bool to bool
+gt_pset gt_buildp
+gt_paddtok unit
+if mut
+gt_padd gt_mutsfx
+end
+for i ulong 5
+put gt_v add 40 i 0
+end
+if not gt_load
+ret false
+end
+n = div get gt_v 1 4
+for i ulong n
+c = gt_class gt_word mul i 4
+if gt c 0
+put gt_v add 40 c add get gt_v add 40 c 1
+end
+end
+put gt_v 40 n
+ret true
+end
+note class of one AArch64 word: 1 conditional branch, 2 divide, 3 register-offset load/store, 4 BR/BLR, 0 other
+fn gt_class w ulong to ulong
+if eq and w 4278190096 1409286144
+ret 1
+end
+if eq and w 2113929216 872415232
+ret 1
+end
+if eq and w 2113929216 905969664
+ret 1
+end
+if eq and w 2145449984 448792576
+ret 2
+end
+if eq and w 991955968 941623296
+ret 3
+end
+if eq and w 4294966303 3592355840
+ret 4
+end
+if eq and w 4294966303 3594452992
+ret 4
+end
+ret 0
+end
+fn gt_scanclean to bool
+ret and and eq get gt_v 41 0 eq get gt_v 42 0 and eq get gt_v 43 0 eq get gt_v 44 0
+end
+fn gt_sayscan to void
+gt_say gt_s_ct
+gt_num get gt_v 40
+gt_say gt_s_cb
+gt_num get gt_v 41
+gt_say gt_s_dv
+gt_num get gt_v 42
+gt_say gt_s_rm
+gt_num get gt_v 43
+gt_say gt_s_ib
+gt_num get gt_v 44
+end
+
+note ---- one step; true when it passed ----
+fn gt_pass to bool
+gt_say gt_s_pass
+gt_sayline
+ret true
+end
+fn gt_fail to bool
+gt_say gt_s_fail
+gt_sayline
+ret false
+end
+fn gt_step_build to bool
+st = gt_boot 1 0 0 false
+if ne st 0
+gt_sayerr
+ret gt_fail
+end
+ret gt_pass
+end
+fn gt_step_run to bool
+nt = get gt_v 22
+if lt nt 4
+ret false
+end
+want = gt_tokint 2
+gt_pkstart
+gt_pkbin 1 false
+for t ulong sub nt 4
+gt_pktok add 4 t
+end
+st = gt_exec
+gt_lastline
+ok = eq st want
+if not gt_tokis 3 gt_w_dash
+if not gt_lastprefix 3
+ok = false
+end
+end
+if ok
+ret gt_pass
+end
+gt_say gt_s_fail
+gt_sayline
+gt_say gt_s_exit
+gt_num st
+gt_say gt_s_want
+gt_num want
+gt_say gt_s_last
+gt_saylast
+gt_say gt_nl
+gt_sayerr
+ret false
+end
+fn gt_step_mut to bool
+nt = get gt_v 22
+if lt nt 4
+ret false
+end
+put gt_v 51 add get gt_v 51 1
+st = gt_boot 2 3 1 true
+if ne st 0
+gt_say gt_s_fail
+gt_sayline
+gt_sayerr
+ret false
+end
+gt_pkstart
+gt_pkbin 2 true
+for t ulong sub nt 4
+gt_pktok add 4 t
+end
+st = gt_exec
+if eq st 0
+gt_say gt_s_surv
+gt_sayline
+ret false
+end
+put gt_v 50 add get gt_v 50 1
+gt_say gt_s_killed
+gt_saytok 1
+gt_say gt_s_exit
+gt_num st
+gt_say gt_nl
+ret true
+end
+fn gt_step_ctscan to bool
+st = gt_boot 1 0 0 false
+if ne st 0
+gt_sayerr
+ret gt_fail
+end
+if not gt_scan 1 false
+ret gt_fail
+end
+ok = gt_scanclean
+if ok
+gt_say gt_s_pass
+else
+gt_say gt_s_fail
+end
+k = write 1 gt_file get gt_v 20 sub get gt_v 21 get gt_v 20
+gt_sayscan
+gt_say gt_nl
+ret ok
+end
+fn gt_step_ctmut to bool
+put gt_v 51 add get gt_v 51 1
+st = gt_boot 2 3 1 true
+if ne st 0
+gt_say gt_s_fail
+gt_sayline
+gt_sayerr
+ret false
+end
+if not gt_scan 2 true
+ret gt_fail
+end
+if gt_scanclean
+gt_say gt_s_surv
+gt_sayline
+ret false
+end
+put gt_v 50 add get gt_v 50 1
+gt_say gt_s_killed
+gt_saytok 1
+gt_sayscan
+gt_say gt_nl
+ret true
+end
+fn gt_step to bool
+nt = get gt_v 22
+if and gt_tokis 0 gt_w_build eq nt 2
+ret gt_step_build
+end
+if gt_tokis 0 gt_w_run
+ret gt_step_run
+end
+if gt_tokis 0 gt_w_mut
+ret gt_step_mut
+end
+if and gt_tokis 0 gt_w_ctscan eq nt 2
+ret gt_step_ctscan
+end
+if and gt_tokis 0 gt_w_ctmut eq nt 4
+ret gt_step_ctmut
+end
+if and gt_tokis 0 gt_w_pincheck eq nt 1
+ret gt_step_pincheck
+end
+gt_say gt_s_bad
+gt_sayline
+ret false
+end
+
+fn main to int
+if not and gt_loadpin gt_pinok
+gt_say gt_s_notrun
+ret 2
+end
+if gt argcnt 1
+k = argread 1 gt_path 0 8192
+if le k 0
+ret 2
+end
+put gt_v 6 ulong k
+else
+gt_pset gt_defgate
+end
+if not gt_load
+gt_say gt_s_io
+k = write 1 gt_path 0 get gt_v 6
+gt_say gt_nl
+ret 1
+end
+n = get gt_v 1
+for i ulong n
+put gt_file i get gt_buf i
+end
+steps = ulong 0
+failed = ulong 0
+p = ulong 0
+while lt p n bound 9223372036854775807
+q = p
+while lt q n bound 9223372036854775807
+if eq get gt_file q 10
+break
+end
+q = add q 1
+end
+put gt_v 20 p
+put gt_v 21 q
+gt_tokens
+if gt get gt_v 22 0
+if not gt_tokis 0 gt_w_note
+steps = add steps 1
+if not gt_step
+failed = add failed 1
+end
+end
+end
+p = add q 1
+end
+gt_say gt_s_final
+if eq failed 0
+gt_say gt_s_pass
+else
+gt_say gt_s_fail
+end
+gt_say gt_s_steps
+gt_num steps
+gt_say gt_s_failed
+gt_num failed
+gt_say gt_s_mk
+gt_num get gt_v 50
+gt_say gt_s_slash
+gt_num get gt_v 51
+gt_say gt_nl
+if eq failed 0
+ret 0
+end
+ret 1
+end

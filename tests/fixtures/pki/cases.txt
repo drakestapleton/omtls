@@ -1,0 +1,140 @@
+# cases.txt: tests/drv/x509.om cases for the openssl-made fixture PKI in this directory and for real chains.
+# Expected codes follow the rules in src/x509.om. Times (Wolfram UnixTime[DateObject[{...},TimeZone->0]]):
+# 1798761600 = 2027-01-01T00:00:00Z (fixture now), 1767225600 = 2026-01-01 (fixture notBefore),
+# 1924992000 = 2031-01-01 (fixture notAfter), 1794355200 = 2026-11-11T00:00:00Z (real-chain now; chains
+# captured 2026-11-11T14:53:58Z = 1794408838).
+#
+# --- trust-store loading (R <name> <result> <bundle>)
+R store_one 1 storeR.pem
+R store_two 2 storeAll.pem
+R store_crlf_text 2 storeCRLF.pem
+R store_bad_base64 -2 storeBadB64.pem
+R store_other_label -2 storeLabel.pem
+R store_no_end -2 storeNoEnd.pem
+R store_unparsable_cert_skipped 1 storeJunkCert.pem
+R store_empty 0 storeEmpty.pem
+R store_missing -1 nonexistent.pem
+# the Spark system bundle (sha256 in PROVENANCE): every one of its 121 certificates loads
+R system_bundle 121 /etc/ssl/certs/ca-certificates.crt
+#
+# --- good chains
+C rsa_ok 0 1798761600 mail.test storeR.pem lR.der intR.der
+C rsa_second_san 0 1798761600 imap.mail.test storeR.pem lR.der intR.der
+C rsa_host_case 0 1798761600 MAIL.Test storeR.pem lR.der intR.der
+C rsa_host_trailing_dot 0 1798761600 mail.test. storeR.pem lR.der intR.der
+C rsa3072_sha384 0 1798761600 mail.test storeR.pem lR3072.der intR.der
+C depth2_sha512 0 1798761600 mail.test storeR.pem lR2.der intR2.der intR.der
+C intermediates_out_of_order 0 1798761600 mail.test storeR.pem lR2.der intR.der intR2.der
+C extra_unrelated_certs 0 1798761600 mail.test storeR.pem lR.der lE.der intE.der intR.der
+C root_presented_too 0 1798761600 mail.test storeR.pem lR.der intR.der rootR.der
+C backtrack_same_name_wrong_key 0 1798761600 mail.test storeR.pem lR.der intRalt.der intR.der
+C ec_p256_by_p384_root 0 1798761600 mail.test storeE.pem lE.der intE.der
+C ec_p384_sha512 0 1798761600 mail.test storeE.pem lE384.der intE.der
+C pss_chain 0 1798761600 mail.test storeR.pem lViaPSS.der intPSS.der
+C two_roots_rsa 0 1798761600 mail.test storeAll.pem lR.der intR.der
+C two_roots_ec 0 1798761600 mail.test storeAll.pem lE.der intE.der
+C crlf_store_ec 0 1798761600 mail.test storeCRLF.pem lE.der intE.der
+C pathlen0_direct 0 1798761600 mail.test storeR.pem lViaP0a.der intP0.der
+C nc_permitted_match 0 1798761600 mail.test storeR.pem lViaNCok.der intNCok.der
+C nc_ip_noncritical_ignored 0 1798761600 mail.test storeR.pem lViaNCipn.der intNCipn.der
+C unknown_noncritical_ext 0 1798761600 mail.test storeR.pem lNonCrit.der intR.der
+C at_not_before 0 1767225600 mail.test storeR.pem lR.der intR.der
+C at_not_after 0 1924992000 mail.test storeR.pem lR.der intR.der
+#
+# --- names
+C name_other 2 1798761600 other.test storeR.pem lR.der intR.der
+C name_suffix 2 1798761600 xmail.test storeR.pem lR.der intR.der
+C name_prefix 2 1798761600 mail.tes storeR.pem lR.der intR.der
+C name_empty 2 1798761600 - storeR.pem lR.der intR.der
+C name_two_dots 2 1798761600 mail..test storeR.pem lR.der intR.der
+C name_leading_dot 2 1798761600 .mail.test storeR.pem lR.der intR.der
+C wildcard_ok 0 1798761600 a.wild.test storeR.pem lWild.der intR.der
+C wildcard_case 0 1798761600 IMAP.Wild.TEST storeR.pem lWild.der intR.der
+C wildcard_bare_parent 2 1798761600 wild.test storeR.pem lWild.der intR.der
+C wildcard_two_labels 2 1798761600 a.b.wild.test storeR.pem lWild.der intR.der
+C wildcard_host_star 2 1798761600 *.wild.test storeR.pem lWild.der intR.der
+C wildcard_inner_label 2 1798761600 imap.x.test storeR.pem lBadWild.der intR.der
+C wildcard_partial_label 2 1798761600 foo.part.test storeR.pem lBadWild.der intR.der
+C wildcard_one_label_after 2 1798761600 x.test storeR.pem lBadWild.der intR.der
+C wildcard_alone 2 1798761600 x storeR.pem lBadWild.der intR.der
+C no_san_cn_ignored 2 1798761600 mail.test storeR.pem lNoSan.der intR.der
+C ipv4_ok 0 1798761600 192.0.2.1 storeR.pem lIP.der intR.der
+C ipv6_ok 0 1798761600 2001:db8::1 storeR.pem lIP.der intR.der
+C ipv6_full_form 0 1798761600 2001:0DB8:0:0:0:0:0:1 storeR.pem lIP.der intR.der
+C ip_leaf_dns_name 0 1798761600 mail.test storeR.pem lIP.der intR.der
+C ipv4_other 2 1798761600 192.0.2.2 storeR.pem lIP.der intR.der
+C ipv4_leading_zero 2 1798761600 192.0.2.01 storeR.pem lIP.der intR.der
+C ipv4_three_parts 2 1798761600 192.0.2 storeR.pem lIP.der intR.der
+C ipv6_triple_colon 2 1798761600 2001:db8:::1 storeR.pem lIP.der intR.der
+C ip_host_no_ip_san 2 1798761600 192.0.2.1 storeR.pem lR.der intR.der
+#
+# --- validity
+C expired_leaf 3 1798761600 mail.test storeR.pem lExp.der intR.der
+C not_yet_valid_leaf 3 1798761600 mail.test storeR.pem lNyv.der intR.der
+C expired_intermediate 3 1798761600 mail.test storeR.pem lViaExp.der intExp.der
+C before_not_before 3 1767225599 mail.test storeR.pem lR.der intR.der
+C after_not_after 3 1924992001 mail.test storeR.pem lR.der intR.der
+#
+# --- paths, signatures, parsing
+C no_certificates 9 1798761600 mail.test storeR.pem
+C wrong_store 4 1798761600 mail.test storeE.pem lR.der intR.der
+C missing_intermediate 4 1798761600 mail.test storeR.pem lR.der
+C self_signed_leaf 4 1798761600 mail.test storeR.pem lSelf.der
+C same_name_other_key_id 4 1798761600 mail.test storeR.pem lR.der intRalt2.der
+C untrusted_root_presented 4 1798761600 mail.test storeE.pem lR.der intR.der rootR.der
+C only_wrong_key_intermediate 5 1798761600 mail.test storeR.pem lR.der intRalt.der
+C bad_signature 5 1798761600 mail.test storeR.pem lRbadsig.der intR.der
+C truncated_leaf 1 1798761600 mail.test storeR.pem lRtrunc.der intR.der
+C trailing_byte_leaf 1 1798761600 mail.test storeR.pem lRtrail.der intR.der
+C truncated_extra_cert 1 1798761600 mail.test storeR.pem lR.der intR.der lRtrunc.der
+#
+# --- constraints and extensions
+C intermediate_not_ca 6 1798761600 mail.test storeR.pem lViaNoCA.der intNoCA.der
+C pathlen_exceeded 6 1798761600 mail.test storeR.pem lViaP0.der intP0b.der intP0.der
+C intermediate_no_keycertsign 6 1798761600 mail.test storeR.pem lViaNoKU.der intNoKU.der
+C intermediate_eku_client 6 1798761600 mail.test storeR.pem lViaEKUc.der intEKUc.der
+C leaf_eku_client_only 6 1798761600 mail.test storeR.pem lClient.der intR.der
+C leaf_ku_no_digital_signature 6 1798761600 mail.test storeR.pem lKUenc.der intR.der
+C nc_excluded 6 1798761600 mail.test storeR.pem lViaNCx.der intNCx.der
+C nc_permitted_elsewhere 6 1798761600 mail.test storeR.pem lViaNCp.der intNCp.der
+C nc_ip_critical_unsupported 7 1798761600 mail.test storeR.pem lViaNCip.der intNCip.der
+C unknown_critical_ext 7 1798761600 mail.test storeR.pem lCrit.der intR.der
+C sha1_intermediate 8 1798761600 mail.test storeR.pem lViaSha1.der intSha1.der
+C rsa1024_leaf 8 1798761600 mail.test storeR.pem lR1024.der intR.der
+#
+# --- robustness (Z <name> <now> <host> <bundle> <leaf> <issuer>)
+Z flip_rsa_leaf 1798761600 mail.test storeR.pem lR.der intR.der
+Z flip_ec_leaf 1798761600 mail.test storeE.pem lE.der intE.der
+Z flip_nc_leaf 1798761600 mail.test storeR.pem lViaNCx.der intNCx.der
+Z flip_ip_leaf 1798761600 192.0.2.1 storeR.pem lIP.der intR.der
+#
+# --- real chains (captured with openssl s_client -showcerts, see PROVENANCE), system trust store
+C real_gmail 0 1794355200 imap.gmail.com /etc/ssl/certs/ca-certificates.crt real/imap.gmail.com-1.der real/imap.gmail.com-2.der real/imap.gmail.com-3.der
+C real_yahoo 0 1794355200 imap.mail.yahoo.com /etc/ssl/certs/ca-certificates.crt real/imap.mail.yahoo.com-1.der real/imap.mail.yahoo.com-2.der real/imap.mail.yahoo.com-3.der
+C real_icloud 0 1794355200 imap.mail.me.com /etc/ssl/certs/ca-certificates.crt real/imap.mail.me.com-1.der real/imap.mail.me.com-2.der
+C real_fastmail 0 1794355200 imap.fastmail.com /etc/ssl/certs/ca-certificates.crt real/imap.fastmail.com-1.der real/imap.fastmail.com-2.der real/imap.fastmail.com-3.der
+C real_interplane 0 1794355200 interplane.io /etc/ssl/certs/ca-certificates.crt real/interplane.io-1.der real/interplane.io-2.der real/interplane.io-3.der real/interplane.io-4.der
+C real_gmail_wrong_host 2 1794355200 imap.mail.yahoo.com /etc/ssl/certs/ca-certificates.crt real/imap.gmail.com-1.der real/imap.gmail.com-2.der real/imap.gmail.com-3.der
+C real_gmail_later_expired 3 1798761600 imap.gmail.com /etc/ssl/certs/ca-certificates.crt real/imap.gmail.com-1.der real/imap.gmail.com-2.der real/imap.gmail.com-3.der
+C real_interplane_leaf_only 4 1794355200 interplane.io /etc/ssl/certs/ca-certificates.crt real/interplane.io-1.der
+C real_fastmail_test_store 4 1794355200 imap.fastmail.com storeR.pem real/imap.fastmail.com-1.der real/imap.fastmail.com-2.der real/imap.fastmail.com-3.der
+#
+# --- TLS 1.3 CertificateVerify (V <name> OK|BAD <scheme> <leaf> <message> <signature>)
+# schemes (RFC 8446 4.2.3, decimal): 1025 0x0401, 1027 0x0403, 1283 0x0503, 2052..2054 0x0804..0x0806, 2055 0x0807, 2057 0x0809
+V cv_ecdsa_p256 OK 1027 lE.der cv.msg cv_e256.sig
+V cv_ecdsa_p384 OK 1283 lE384.der cv.msg cv_e384.sig
+V cv_pss_rsae_sha256 OK 2052 lR.der cv.msg cv_r256.sig
+V cv_pss_rsae_sha384 OK 2053 lR.der cv.msg cv_r384.sig
+V cv_pss_rsae_sha512_3072 OK 2054 lR3072.der cv.msg cv_r512.sig
+V cv_ecdsa_p256_other_msg BAD 1027 lE.der cv_other.msg cv_e256.sig
+V cv_ecdsa_p256_as_p384 BAD 1283 lE.der cv.msg cv_e256.sig
+V cv_ecdsa_p384_as_p256 BAD 1027 lE384.der cv.msg cv_e384.sig
+V cv_pss_other_msg BAD 2052 lR.der cv_other.msg cv_r256.sig
+V cv_pss_sha256_as_sha384 BAD 2053 lR.der cv.msg cv_r256.sig
+V cv_pkcs1_scheme_refused BAD 1025 lR.der cv.msg cv_rpkcs1.sig
+V cv_pkcs1_sig_as_pss BAD 2052 lR.der cv.msg cv_rpkcs1.sig
+V cv_rsa_key_ecdsa_scheme BAD 1027 lR.der cv.msg cv_r256.sig
+V cv_ec_key_pss_scheme BAD 2052 lE.der cv.msg cv_e256.sig
+V cv_rsae_key_pss_pss_scheme BAD 2057 lR.der cv.msg cv_r256.sig
+V cv_ed25519_scheme_unsupported BAD 2055 lE.der cv.msg cv_e256.sig
+V cv_rsa1024_key BAD 2052 lR1024.der cv.msg cv_r1024.sig

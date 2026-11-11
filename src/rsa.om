@@ -1,0 +1,449 @@
+note SPDX-License-Identifier: Apache-2.0
+note omtls RSA signature verification, RFC 8017: RSAVP1 (5.2.2), RSASSA-PKCS1-v1_5 verify (8.2.2),
+note RSASSA-PSS verify (8.1.2 with EMSA-PSS-VERIFY 9.1.2) and MGF1 (B.2.1). Every input is public, so the
+note code is variable time; it is strict and never traps on hostile input.
+note One key at a time: ot_rsa_key (or ot_rsa_parsekey) loads it into the globals below, then every verify
+note uses it. A failed load leaves no key, and every verify then gives false.
+note Moduli up to 16384 bits: src/bn.om holds 512 limbs on the stack because the current compiler has no
+note run-time allocation; this is a size limit of the implementation, not a policy. Larger keys are refused.
+note Hash alg ids as ot_hash: 0 SHA-256, 1 SHA-384, 2 SHA-512.
+note ot_rsa_minbits: smallest accepted modulus in bits; 0 means the default 2048. Only tests lower it.
+global ot_rsa_minbits ulong 1
+note Loaded key: Montgomery context (src/bn.om layout), R^2 mod n, public exponent bytes, and
+note ot_rsa_kv: 0 loaded (1), 1 modulus bytes, 2 modulus bits, 3 exponent bytes.
+global ot_rsa_kc ulong 514
+global ot_rsa_kr ulong 512
+global ot_rsa_ke uchar 2048
+global ot_rsa_kv ulong 4
+fn ot_rsa_hl alg ulong to ulong
+if eq alg 0
+ret 32
+end
+if eq alg 1
+ret 48
+end
+if eq alg 2
+ret 64
+end
+ret 0
+end
+note Index of the first nonzero byte of a (len a when there is none).
+fn ot_rsa_lz a view uchar * to ulong
+i = ulong 0
+while lt i len a bound 9223372036854775807
+if ne get a i 0
+ret i
+end
+i = add i 1
+end
+ret i
+end
+note Bit length of the big-endian number in a whose first nonzero byte is at z.
+fn ot_rsa_bits a view uchar * z ulong to ulong
+v = get a z
+b = mul sub sub len a z 1 8
+while ne v 0 bound 9
+b = add b 1
+v = shr v 1
+end
+ret b
+end
+fn ot_rsa_set n view uchar * e view uchar * nb ulong to bool
+nn = new ulong 512 0
+ee = new ulong 512 0
+cc = new ulong 514 0
+rr = new ulong 512 0
+ok = ot_bn_import nn n
+ok = ot_bn_import ee e
+if ge ot_bn_cmp ee nn 512 0
+ret false
+end
+if not ot_bn_ctx cc nn
+ret false
+end
+ot_bn_rr rr cc
+for i ulong 514
+put ot_rsa_kc i get cc i
+end
+for i ulong 512
+put ot_rsa_kr i get rr i
+end
+for i ulong 2048
+put ot_rsa_ke i 0
+end
+for i ulong len e
+put ot_rsa_ke i get e i
+end
+put ot_rsa_kv 1 len n
+put ot_rsa_kv 2 nb
+put ot_rsa_kv 3 len e
+put ot_rsa_kv 0 1
+ret true
+end
+note n and e big-endian, leading zero bytes allowed. Refused: n zero, even, under the minimum size or over
+note 16384 bits; e even, below 3, or not below n.
+fn ot_rsa_load n view uchar * e view uchar * to bool
+zn = ot_rsa_lz n
+ze = ot_rsa_lz e
+if or eq zn len n eq ze len e
+ret false
+end
+nl = sub len n zn
+el = sub len e ze
+if or gt nl 2048 gt el nl
+ret false
+end
+mb = get ot_rsa_minbits 0
+if eq mb 0
+mb = ulong 2048
+end
+nb = ot_rsa_bits n zn
+if lt nb mb
+ret false
+end
+if eq and get e sub len e 1 1 0
+ret false
+end
+if eq el 1
+if lt get e sub len e 1 3
+ret false
+end
+end
+ret ot_rsa_set view part n zn nl view part e ze el nb
+end
+export fn ot_rsa_key n view uchar * e view uchar * to bool
+put ot_rsa_kv 0 0
+ret ot_rsa_load n e
+end
+note DER tag and length at st 0 (strict: definite, minimal, at most 3 length bytes). Gives the content
+note length with st 0 at the content; any fault sets st 1 to 1.
+fn ot_rsa_tl d view uchar * st edit ulong 4 tag uchar to ulong
+p = get st 0
+if gt add p 2 len d
+put st 1 1
+ret 0
+end
+if ne get d p tag
+put st 1 1
+ret 0
+end
+b = get d add p 1
+p = add p 2
+if lt b 128
+put st 0 p
+ret ulong b
+end
+nb = ulong and b 127
+if or eq nb 0 gt nb 3
+put st 1 1
+ret 0
+end
+if gt add p nb len d
+put st 1 1
+ret 0
+end
+v = ulong 0
+for i ulong nb
+v = or shl v 8 ulong get d add p i
+end
+if or eq get d p 0 lt v 128
+put st 1 1
+ret 0
+end
+put st 0 add p nb
+ret v
+end
+note A DER INTEGER content d p .. p+n: positive and minimal.
+fn ot_rsa_dint d view uchar * p ulong n ulong to bool
+if eq n 0
+ret false
+end
+if ge get d p 128
+ret false
+end
+if gt n 1
+if eq get d p 0
+if lt get d add p 1 128
+ret false
+end
+end
+end
+ret true
+end
+note RSAPublicKey (RFC 8017 A.1.1) DER: SEQUENCE { INTEGER n, INTEGER e }, nothing after it. Loads the key
+note as ot_rsa_key does; false (and no key) for any other encoding or a refused key.
+export fn ot_rsa_parsekey der view uchar * to bool
+put ot_rsa_kv 0 0
+st = new ulong 4 0
+ee = new uchar 2048 0
+sl = ot_rsa_tl der st 48
+if or ne get st 1 0 ne add get st 0 sl len der
+ret false
+end
+nl = ot_rsa_tl der st 2
+np = get st 0
+if or ne get st 1 0 gt add np nl len der
+ret false
+end
+put st 0 add np nl
+el = ot_rsa_tl der st 2
+ep = get st 0
+if or ne get st 1 0 ne add ep el len der
+ret false
+end
+if or not ot_rsa_dint der np nl not ot_rsa_dint der ep el
+ret false
+end
+if gt el 2048
+ret false
+end
+for i ulong el
+put ee i get der add ep i
+end
+ret ot_rsa_load view part der np nl view part ee 0 el
+end
+note RSAVP1: em (exactly the modulus length) = sig^e mod n. False when no key is loaded, sig is not exactly
+note the modulus length, or sig >= n.
+fn ot_rsa_vp1 sig view uchar * em edit uchar * to bool
+k = get ot_rsa_kv 1
+if or eq get ot_rsa_kv 0 0 ne len sig k
+ret false
+end
+if ne len em k
+ret false
+end
+cc = new ulong 514 0
+rr = new ulong 512 0
+ee = new uchar 2048 0
+ss = new ulong 512 0
+yy = new ulong 512 0
+for i ulong 514
+put cc i get ot_rsa_kc i
+end
+for i ulong 512
+put rr i get ot_rsa_kr i
+end
+el = get ot_rsa_kv 3
+for i ulong el
+put ee i get ot_rsa_ke i
+end
+ok = ot_bn_import ss sig
+if ot_bn_ge ss cc
+ret false
+end
+ot_bn_pow yy ss view part ee 0 el cc rr
+ret ot_bn_export yy em
+end
+note DigestInfo DER prefix (RFC 8017 9.2 note 1), NULL parameters present, 19 bytes at o p:
+note 30 L 30 0d 06 09 60 86 48 01 65 03 04 02 H 05 00 04 HL with L 31/41/51, H 01/02/03, HL 20/30/40.
+fn ot_rsa_di o edit uchar 2048 p ulong alg ulong to void
+a = uchar alg
+put o p 48
+put o add p 1 add 49 mul a 16
+put o add p 2 48
+put o add p 3 13
+put o add p 4 6
+put o add p 5 9
+put o add p 6 96
+put o add p 7 134
+put o add p 8 72
+put o add p 9 1
+put o add p 10 101
+put o add p 11 3
+put o add p 12 4
+put o add p 13 2
+put o add p 14 add a 1
+put o add p 15 5
+put o add p 16 0
+put o add p 17 4
+put o add p 18 add 32 mul a 16
+end
+note EMSA-PKCS1-v1_5 (9.2) of digest into o 0 .. k: 00 01 FF..FF 00 DigestInfo digest.
+fn ot_rsa_emp o edit uchar 2048 k ulong alg ulong digest view uchar 64 to void
+hl = ot_rsa_hl alg
+t = add 19 hl
+put o 0 0
+put o 1 1
+for i ulong sub sub k t 3
+put o add i 2 255
+end
+put o sub sub k t 1 0
+ot_rsa_di o sub k t alg
+for i ulong hl
+put o add sub k hl i get digest i
+end
+end
+fn ot_rsa_same a view uchar 2048 b view uchar 2048 s ulong k ulong to bool
+v = uchar 0
+for i ulong sub k s
+v = or v xor get a add s i get b add s i
+end
+ret eq v 0
+end
+note RSASSA-PKCS1-v1_5 verify: the expected block is rebuilt from the digest and compared whole; the
+note signature's DigestInfo is never parsed, so the form without NULL parameters is refused.
+export fn ot_rsa_pkcs1 sig view uchar * alg ulong digest view uchar 64 to bool
+hl = ot_rsa_hl alg
+k = get ot_rsa_kv 1
+if or eq hl 0 lt k add hl 30
+ret false
+end
+em = new uchar 2048 0
+ex = new uchar 2048 0
+if not ot_rsa_vp1 sig part em 0 k
+ret false
+end
+ot_rsa_emp ex k alg digest
+ret ot_rsa_same em ex 0 k
+end
+note One hash of a || b (b: 4 counter bytes) into o.
+fn ot_rsa_h2 alg ulong a view uchar * b view uchar 4 o edit uchar 64 to void
+c5 = new ulong 32 0
+c2 = new uchar 104 0
+t = new uchar 32 0
+if eq alg 0
+sha256_init c2
+sha256_update c2 a
+sha256_update c2 part b 0 4
+sha256_final c2 t
+for i ulong 32 unroll
+put o i get t i
+end
+else
+ot_s5_init c5 eq alg 1
+ot_s5_update c5 a
+ot_s5_update c5 part b 0 4
+ot_s5_final c5 o
+end
+end
+note MGF1 (RFC 8017 B.2.1) with hash alg: mask = the first len mask bytes of Hash(seed || C) for the 4-byte
+note big-endian counters C = 0, 1, ... An unknown alg gives an all-zero mask.
+export fn ot_rsa_mgf1 alg ulong seed view uchar * mask edit uchar * to void
+hl = ot_rsa_hl alg
+o = new uchar 64 0
+cb = new uchar 4 0
+for i ulong len mask bound 9223372036854775807
+put mask i 0
+end
+p = ulong 0
+c = ulong 0
+while and ne hl 0 lt p len mask bound 9223372036854775807
+put cb 0 uchar and shr c 24 255
+put cb 1 uchar and shr c 16 255
+put cb 2 uchar and shr c 8 255
+put cb 3 uchar and c 255
+ot_rsa_h2 alg seed cb o
+for i ulong hl
+if lt add p i len mask
+put mask add p i get o i
+end
+end
+p = add p hl
+c = add c 1
+end
+end
+note PSS geometry g: 0 hLen, 1 emLen, 2 bytes before EM in the k-byte block, 3 DB length, 4 zero top bits of
+note EM, 5 sLen. False when emLen < hLen + sLen + 2 (9.1.2 step 3).
+fn ot_rsa_geo g edit ulong 8 alg ulong slen ulong to bool
+hl = ot_rsa_hl alg
+k = get ot_rsa_kv 1
+eb = sub get ot_rsa_kv 2 1
+el = shr add eb 7 3
+if or eq hl 0 gt slen k
+ret false
+end
+if lt el add add hl slen 2
+ret false
+end
+put g 0 hl
+put g 1 el
+put g 2 sub k el
+put g 3 sub sub el hl 1
+put g 4 sub mul el 8 eb
+put g 5 slen
+ret true
+end
+note M' = 00 x 8 || mHash || salt (salt: the last sLen bytes of DB).
+fn ot_rsa_mp mp edit uchar 2128 db view uchar 2048 g view ulong 8 digest view uchar 64 to void
+hl = get g 0
+for i ulong hl
+put mp add 8 i get digest i
+end
+s0 = sub get g 3 get g 5
+b0 = add 8 hl
+for i ulong get g 5
+put mp add b0 i get db add s0 i
+end
+end
+fn ot_rsa_hcmp h view uchar 64 em view uchar 2048 p ulong n ulong to bool
+v = uchar 0
+for i ulong n
+v = or v xor get h i get em add p i
+end
+ret eq v 0
+end
+note Steps 12 to 14: H' = Hash(M') against H.
+fn ot_rsa_hck db view uchar 2048 em view uchar 2048 g view ulong 8 digest view uchar 64 alg ulong to bool
+mp = new uchar 2128 0
+h = new uchar 64 0
+ot_rsa_mp mp db g digest
+r = ot_hash alg view part mp 0 add add 8 get g 0 get g 5 h
+ret ot_rsa_hcmp h em add get g 2 get g 3 get g 0
+end
+note Steps 8 to 11: DB = maskedDB xor dbMask, top bits cleared, then PS zeros and the 01 separator.
+fn ot_rsa_dbck db edit uchar 2048 em view uchar 2048 g view ulong 8 digest view uchar 64 alg ulong to bool
+off = get g 2
+dl = get g 3
+for i ulong dl
+put db i xor get db i get em add off i
+end
+put db 0 uchar and ulong get db 0 shr 255 get g 4
+ps = sub sub dl get g 5 1
+for i ulong ps
+if ne get db i 0
+ret false
+end
+end
+if ne get db ps 1
+ret false
+end
+ret ot_rsa_hck db em g digest alg
+end
+note EMSA-PSS-VERIFY (9.1.2) on the k-byte RSAVP1 output em; EM is its last emLen bytes, and any byte
+note before EM must be zero (emLen < k when modBits - 1 is a multiple of 8).
+fn ot_rsa_emsa em view uchar 2048 alg ulong digest view uchar 64 slen ulong to bool
+g = new ulong 8 0
+db = new uchar 2048 0
+if not ot_rsa_geo g alg slen
+ret false
+end
+off = get g 2
+el = get g 1
+if ne off 0
+if ne get em 0 0
+ret false
+end
+end
+if ne get em sub add off el 1 188
+ret false
+end
+if ne shr ulong get em off sub 8 get g 4 0
+ret false
+end
+dl = get g 3
+ot_rsa_mgf1 alg view part em add off dl get g 0 part db 0 dl
+ret ot_rsa_dbck db em g digest alg
+end
+note RSASSA-PSS verify with MGF1 over the same hash and salt length exactly slen (TLS 1.3: slen = hLen).
+export fn ot_rsa_pss sig view uchar * alg ulong digest view uchar 64 slen ulong to bool
+hl = ot_rsa_hl alg
+k = get ot_rsa_kv 1
+if or eq hl 0 gt slen k
+ret false
+end
+em = new uchar 2048 0
+if not ot_rsa_vp1 sig part em 0 k
+ret false
+end
+ret ot_rsa_emsa em alg digest slen
+end

@@ -1,0 +1,9 @@
+ae_cp_skip_tag|src/aead.om|ok = ot_ct_eq16 t rt|ok = true
+ae_gcm_skip_tag|src/gcm.om|if not ot_ct_eq16 t rt|if false
+ct_eq16_15_bytes|src/ct/cmp.om|for i ulong 16 unroll|for i ulong 15 unroll
+ct_eq16_rolled_branch|src/ct/cmp.om|for i ulong 16 unroll|for i ulong 16
+aes_affine_const|src/ct/aes.om|put w add 8 k xor v neg and shr 99 k 1|put w add 8 k xor v neg and shr 98 k 1
+x25_no_clamp_high|src/x25519.om|put kc 31 or and get kc 31 127 64|put kc 31 get kc 31
+x25_no_clamp_low|src/x25519.om|put kc 0 and get kc 0 248|put kc 0 get kc 0
+p1_no_final_reduction|src/ct/p1.om|m = sub shr g 63 1|m = ulong 0
+hkdf_counter_from_0|src/hkdf.om|k = ulong 1|k = ulong 0

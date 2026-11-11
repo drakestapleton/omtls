@@ -1,0 +1,209 @@
+note SPDX-License-Identifier: Apache-2.0
+note der.om (ot_der_): strict DER reader (ITU-T X.690 08/2015 section 10 on top of section 8).
+note Omega never passes a global (error 19), not even a part of one, so every reader here works on
+note offsets into the one byte store ot_der_m and names it directly. x509.om owns the store layout
+note (certificate records, the roots region, the presented chain, the bundle text); test drivers may
+note use it as scratch. 16 MiB is the store; nothing else in the X.509 layer holds certificate bytes.
+note Public data only: these readers branch on the bytes they read (no secrets pass through them).
+global ot_der_m uchar 16777216
+note ot_der_r: the last header read by ot_der_rd: tag, value offset, value length, end offset
+global ot_der_r ulong 4
+const ot_der_cap ulong 16777216
+
+note ot_der_rd: one TLV wholly inside [p, e). Refused (false): p >= e; the high tag number form
+note (low five tag bits all ones, X.690 8.1.2.4: X.509 never needs it); the indefinite length 0x80
+note (10.1); more than 4 length bytes; a long form that is not minimal (10.1: first length byte 0,
+note or a length below 128 in long form); a value that runs past e.
+fn ot_der_rd p ulong e ulong to bool
+if ge p e
+ret false
+end
+t = get ot_der_m p
+if eq and t 31 31
+ret false
+end
+q = add p 1
+if ge q e
+ret false
+end
+b = get ot_der_m q
+q = add q 1
+n = ulong 0
+if lt b 128
+n = ulong b
+else
+k = ulong and b 127
+if or eq k 0 gt k 4
+ret false
+end
+if gt k sub e q
+ret false
+end
+if eq get ot_der_m q 0
+ret false
+end
+for i ulong k bound 16777216
+n = or shl n 8 ulong get ot_der_m add q i
+end
+q = add q k
+if lt n 128
+ret false
+end
+end
+if gt n sub e q
+ret false
+end
+put ot_der_r 0 ulong t
+put ot_der_r 1 q
+put ot_der_r 2 n
+put ot_der_r 3 add q n
+ret true
+end
+
+note ot_der_ex: ot_der_rd and the tag byte is exactly t
+fn ot_der_ex p ulong e ulong t ulong to bool
+if eq ot_der_rd p e false
+ret false
+end
+ret eq get ot_der_r 0 t
+end
+
+fn ot_der_tg to ulong
+ret get ot_der_r 0
+end
+fn ot_der_vo to ulong
+ret get ot_der_r 1
+end
+fn ot_der_vl to ulong
+ret get ot_der_r 2
+end
+fn ot_der_nd to ulong
+ret get ot_der_r 3
+end
+
+note ot_der_okint: INTEGER contents at v (n bytes) are present and minimal (X.690 8.3.2): the first
+note nine bits are neither all zeros nor all ones
+fn ot_der_okint v ulong n ulong to bool
+if eq n 0
+ret false
+end
+if eq n 1
+ret true
+end
+a = get ot_der_m v
+b = get ot_der_m add v 1
+if and eq a 0 lt b 128
+ret false
+end
+if and eq a 255 ge b 128
+ret false
+end
+ret true
+end
+
+note ot_der_okbool: BOOLEAN contents in DER are exactly one byte 0x00 or 0xFF (X.690 11.1)
+fn ot_der_okbool v ulong n ulong to bool
+if ne n 1
+ret false
+end
+a = get ot_der_m v
+ret or eq a 0 eq a 255
+end
+
+note ot_der_eq: the n bytes at a and at b are equal
+fn ot_der_eq a ulong b ulong n ulong to bool
+for i ulong n bound 16777216
+if ne get ot_der_m add a i get ot_der_m add b i
+ret false
+end
+end
+ret true
+end
+
+note ot_der_oid: the n content bytes at v are exactly the k-byte OID encoding packed big-endian into
+note the low k bytes of the 128-bit value hi:lo (k <= 16). Omega texts cannot hold bytes above 127,
+note so OID constants are written as two hex numbers at each call.
+fn ot_der_oid v ulong n ulong k ulong hi ulong lo ulong to bool
+if or ne n k gt k 16
+ret false
+end
+for i ulong k bound 16777216
+if ne get ot_der_m add v i ot_der_byt hi lo add i sub 16 k
+ret false
+end
+end
+ret true
+end
+
+note ot_der_byt: byte j (0 = most significant) of the 128-bit value hi:lo
+fn ot_der_byt hi ulong lo ulong j ulong to uchar
+if lt j 8
+ret uchar and shr hi mul sub 7 j 8 255
+end
+ret uchar and shr lo mul sub 15 j 8 255
+end
+
+note ot_der_okoid: OBJECT IDENTIFIER contents (X.690 8.19): non-empty, the last byte ends a
+note subidentifier (top bit clear), and no subidentifier starts with the padding byte 0x80
+fn ot_der_okoid v ulong n ulong to bool
+if eq n 0
+ret false
+end
+if ge get ot_der_m add v sub n 1 128
+ret false
+end
+st = true
+for i ulong n bound 16777216
+b = get ot_der_m add v i
+if and st eq b 128
+ret false
+end
+st = lt b 128
+end
+ret true
+end
+
+note ot_der_okbits: BIT STRING contents (X.690 8.6.2, 11.2): a first byte 0..7 giving the unused
+note bits, 0 when there are no further bytes, and the unused bits of the last byte are zero (11.2.1).
+fn ot_der_okbits v ulong n ulong to bool
+if eq n 0
+ret false
+end
+u = get ot_der_m v
+if gt u 7
+ret false
+end
+if eq n 1
+ret eq u 0
+end
+if eq u 0
+ret true
+end
+z = get ot_der_m add v sub n 1
+ret eq and z sub shl uchar 1 u 1 0
+end
+
+note ot_der_small: a minimal non-negative INTEGER of at most 8 value bytes as a ulong, or
+note 18446744073709551615 (never a valid small value here) when it is negative, too long or not minimal
+fn ot_der_small v ulong n ulong to ulong
+if eq ot_der_okint v n false
+ret 18446744073709551615
+end
+if ge get ot_der_m v 128
+ret 18446744073709551615
+end
+m = n
+o = v
+if eq get ot_der_m v 0
+m = sub n 1
+o = add v 1
+end
+if gt m 8
+ret 18446744073709551615
+end
+x = ulong 0
+for i ulong m bound 16777216
+x = or shl x 8 ulong get ot_der_m add o i
+end
+ret x
+end

@@ -1,0 +1,115 @@
+note omtls test driver x25519: ot_x25_mul / ot_x25_base on tests/vectors/x25519/rfc7748.txt (X R K U O: the output
+note must be O and, when R is 1, all zero by ot_ct_zero32; B K O; I N O: N iterations from k = u = 9, RFC 7748 5.2)
+note and Wycheproof x25519 (X R K U O, R 1 for the ZeroSharedSecret cases). The rfc7748.txt "L" lines check the
+note length refusals of an API with run-time lengths; this API takes sized 32-byte arrays, so a wrong length cannot
+note be passed (compile-time error 7) and those lines are not counted. Usage: x25519 FILE...
+text ot_syx_area "x25519"
+text ot_syx_x "X"
+text ot_syx_b "B"
+text ot_syx_i "I"
+fn ot_syx_xr b view uchar * st edit ulong 10 to bool
+k = new uchar 32 0
+u = new uchar 32 0
+e = new uchar 32 0
+o = new uchar 32 0
+r = ot_sy_ndec b st
+kl = ot_sy_nhex b st k
+ul = ot_sy_nhex b st u
+el = ot_sy_nhex b st e
+if or ne kl 32 or ne ul 32 ne el 32
+ret false
+end
+ot_x25_mul o k u
+z = ot_ct_zero32 o
+if ne z eq r 1
+ret false
+end
+ret ot_ct_eq32 o e
+end
+fn ot_syx_br b view uchar * st edit ulong 10 to bool
+k = new uchar 32 0
+e = new uchar 32 0
+o = new uchar 32 0
+kl = ot_sy_nhex b st k
+el = ot_sy_nhex b st e
+if or ne kl 32 ne el 32
+ret false
+end
+ot_x25_base o k
+ret ot_ct_eq32 o e
+end
+note RFC 7748 5.2: k = u = 9; repeat N times: (k, u) = (X25519(k, u), k).
+fn ot_syx_it b view uchar * st edit ulong 10 to bool
+k = new uchar 32 0
+u = new uchar 32 0
+o = new uchar 32 0
+e = new uchar 32 0
+n = ot_sy_ndec b st
+el = ot_sy_nhex b st e
+if ne el 32
+ret false
+end
+put k 0 9
+put u 0 9
+j = ulong 0
+while lt j n bound 9223372036854775807
+ot_x25_mul o k u
+for i ulong 32 unroll
+put u i get k i
+put k i get o i
+end
+j = add j 1
+end
+ret ot_ct_eq32 k e
+end
+fn ot_syx_line b view uchar * st edit ulong 10 to bool
+if ot_sy_is b st ot_syx_x
+ret ot_syx_xr b st
+end
+if ot_sy_is b st ot_syx_b
+ret ot_syx_br b st
+end
+if ot_sy_is b st ot_syx_i
+ret ot_syx_it b st
+end
+put st 9 1
+ret true
+end
+fn ot_syx_file fd int b edit uchar * r edit ulong 4 to void
+st = new ulong 10 0
+while ot_sy_line fd b st bound 9223372036854775807
+n = ot_sy_tok b st
+if gt n 0
+if ne get b get st 6 35
+put st 9 0
+ok = ot_syx_line b st
+if eq get st 9 0
+ot_sy_res r ok ot_syx_area st
+end
+end
+end
+end
+if eq get st 2 2
+put r 1 add get r 1 1
+end
+end
+fn main to int
+b = new uchar 1048576 0
+pth = new uchar 4096 0
+r = new ulong 4 0
+st = new ulong 10 0
+na = argcnt
+i = ulong 1
+while lt i ulong na bound 4096
+fd = ot_sy_open i pth
+if lt fd 0
+put r 1 add get r 1 1
+ot_sy_bad ot_syx_area i st
+else
+ot_syx_file fd b r
+cl = fclose fd
+end
+i = add i 1
+end
+ret ot_sy_done ot_syx_area get r 0 get r 1
+end

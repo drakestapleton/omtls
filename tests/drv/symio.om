@@ -1,0 +1,271 @@
+note omtls symmetric test drivers: vector-file reader, hex and decimal tokens, result lines.
+note Test code only; never linked into the library. Every name starts with ot_sy_.
+note Reader state st (ulong 10): 0 next unread byte in b, 1 end of buffered bytes, 2 end of file (1) or a line
+note longer than b (2), 3 line start, 4 line end, 5 token cursor, 6 token start, 7 token length, 8 line number.
+text ot_sy_tpass "PASS "
+text ot_sy_tcases " cases="
+text ot_sy_tfail "FAIL "
+text ot_sy_tpn " pass="
+text ot_sy_tfn " fail="
+text ot_sy_tnl "\n"
+text ot_sy_tbad "case-failed "
+text ot_sy_targ " arg="
+text ot_sy_tline " line="
+text ot_sy_tlong "line longer than the read buffer"
+fn ot_sy_put t view uchar * to void
+r = write 1 t 0 len t
+end
+fn ot_sy_num v ulong to void
+d = new uchar 24 0
+i = ulong 24
+x = v
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem x 10
+x = div x 10
+if eq x 0
+break
+end
+end
+r = write 1 d i sub 24 i
+end
+fn ot_sy_bad area view uchar * a ulong st view ulong 10 to void
+ot_sy_put ot_sy_tbad
+ot_sy_put area
+ot_sy_put ot_sy_targ
+ot_sy_num a
+ot_sy_put ot_sy_tline
+ot_sy_num get st 8
+ot_sy_put ot_sy_tnl
+end
+fn ot_sy_done area view uchar * p ulong f ulong to int
+if and eq f 0 gt p 0
+ot_sy_put ot_sy_tpass
+ot_sy_put area
+ot_sy_put ot_sy_tcases
+ot_sy_num p
+ot_sy_put ot_sy_tnl
+ret 0
+end
+ot_sy_put ot_sy_tfail
+ot_sy_put area
+ot_sy_put ot_sy_tpn
+ot_sy_num p
+ot_sy_put ot_sy_tfn
+ot_sy_num f
+ot_sy_put ot_sy_tnl
+ret 1
+end
+note Open argument i (a path) for reading; p holds the path bytes. Gives the descriptor, or -1.
+fn ot_sy_open i ulong p edit uchar * to int
+n = argread i p 0 len p
+if lt n 1
+ret int -1
+end
+fd = fopen p 0 ulong n 0 0
+if lt fd 0
+ret int -1
+end
+ret int fd
+end
+fn ot_sy_init st edit ulong 10 to void
+for i ulong 10 unroll
+put st i 0
+end
+end
+note Next line of fd into st 3 .. st 4 (newline excluded). False at end of file or on an over-long line (st 2 = 2).
+fn ot_sy_line fd int b edit uchar * st edit ulong 10 to bool
+while true bound 9223372036854775807
+s = get st 0
+e = get st 1
+i = s
+while lt i e bound 9223372036854775807
+if eq get b i 10
+put st 3 s
+put st 4 i
+put st 5 s
+put st 0 add i 1
+put st 8 add get st 8 1
+ret true
+end
+i = add i 1
+end
+if ne get st 2 0
+if lt s e
+put st 3 s
+put st 4 e
+put st 5 s
+put st 0 e
+put st 8 add get st 8 1
+ret true
+end
+ret false
+end
+j = ulong 0
+while lt add s j e bound 9223372036854775807
+put b j get b add s j
+j = add j 1
+end
+put st 0 0
+put st 1 j
+if eq j len b
+put st 2 2
+ot_sy_put ot_sy_tlong
+ot_sy_put ot_sy_tnl
+ret false
+end
+r = read fd b j sub len b j
+if gt r 0
+put st 1 add j ulong r
+else
+put st 2 1
+end
+end
+ret false
+end
+note Next blank-separated token of the current line: st 6 start, st 7 length (0: none left). Gives the length.
+fn ot_sy_tok b view uchar * st edit ulong 10 to ulong
+p = get st 5
+e = get st 4
+while lt p e bound 9223372036854775807
+c = get b p
+if and ne c 32 and ne c 9 ne c 13
+break
+end
+p = add p 1
+end
+q = p
+while lt q e bound 9223372036854775807
+d = get b q
+if or eq d 32 or eq d 9 eq d 13
+break
+end
+q = add q 1
+end
+put st 5 q
+put st 6 p
+put st 7 sub q p
+ret sub q p
+end
+fn ot_sy_is b view uchar * st view ulong 10 t view uchar * to bool
+n = get st 7
+if ne n len t
+ret false
+end
+p = get st 6
+i = ulong 0
+while lt i n bound 9223372036854775807
+if ne get b add p i get t i
+ret false
+end
+i = add i 1
+end
+ret true
+end
+fn ot_sy_hv c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+if and ge c 97 le c 102
+ret ulong sub c 87
+end
+if and ge c 65 le c 70
+ret ulong sub c 55
+end
+ret 16
+end
+note Decode the current token as hex into o; "-" and an empty token are 0 bytes. Gives the byte count, -1 for
+note malformed hex, -2 when o is too short.
+fn ot_sy_hex b view uchar * st view ulong 10 o edit uchar * to long
+p = get st 6
+n = get st 7
+if eq n 0
+ret 0
+end
+if eq n 1
+if eq get b p 45
+ret 0
+end
+end
+if ne and n 1 0
+ret -1
+end
+m = shr n 1
+if gt m len o
+ret -2
+end
+i = ulong 0
+while lt i m bound 9223372036854775807
+hi = ot_sy_hv get b add p shl i 1
+lo = ot_sy_hv get b add add p shl i 1 1
+if or gt hi 15 gt lo 15
+ret -1
+end
+put o i uchar or shl hi 4 lo
+i = add i 1
+end
+ret long m
+end
+note Next token as hex; same results as ot_sy_hex, -3 when the line has no token left.
+fn ot_sy_nhex b view uchar * st edit ulong 10 o edit uchar * to long
+n = ot_sy_tok b st
+if eq n 0
+ret -3
+end
+ret ot_sy_hex b st o
+end
+note The current token as a decimal number (digits only; anything else stops it).
+fn ot_sy_dec b view uchar * st view ulong 10 to ulong
+p = get st 6
+n = get st 7
+v = ulong 0
+i = ulong 0
+while lt i n bound 9223372036854775807
+c = get b add p i
+if or lt c 48 gt c 57
+ret v
+end
+v = add mul v 10 ulong sub c 48
+i = add i 1
+end
+ret v
+end
+fn ot_sy_ndec b view uchar * st edit ulong 10 to ulong
+n = ot_sy_tok b st
+ret ot_sy_dec b st
+end
+fn ot_sy_eq a view uchar * b view uchar * n ulong to bool
+if or gt n len a gt n len b
+ret false
+end
+i = ulong 0
+while lt i n bound 9223372036854775807
+if ne get a i get b i
+ret false
+end
+i = add i 1
+end
+ret true
+end
+note Count one case in r (0 passed, 1 failed); a failure prints its line.
+fn ot_sy_res r edit ulong 4 ok bool area view uchar * st view ulong 10 to void
+if ok
+put r 0 add get r 0 1
+else
+put r 1 add get r 1 1
+ot_sy_bad area 0 st
+end
+end
+note Hash length or bits (32/256, 48/384, 64/512) to the alg id 0/1/2; 9 for anything else.
+fn ot_sy_alg v ulong to ulong
+if or eq v 32 eq v 256
+ret 0
+end
+if or eq v 48 eq v 384
+ret 1
+end
+if or eq v 64 eq v 512
+ret 2
+end
+ret 9
+end

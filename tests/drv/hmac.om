@@ -1,0 +1,70 @@
+note omtls test driver hmac: ot_hm_mac on records T alg KEY MSG TAG V (RFC 4231 cases 1-7 and Wycheproof
+note HMAC-SHA-256/384/512). The tag is compared on its first len(TAG) bytes (RFC 4231 case 5 truncates to 128 bits);
+note V 1 must match, V 0 must not. Usage: hmac FILE...
+text ot_syh_tt "T"
+text ot_syh_area "hmac"
+note f: key length, message length, tag length, V.
+fn ot_syh_rec b view uchar * st edit ulong 10 k edit uchar 65536 m edit uchar 65536 t edit uchar 65536 to bool
+f = new long 4 0
+alg = ot_sy_alg ot_sy_ndec b st
+put f 0 ot_sy_nhex b st k
+put f 1 ot_sy_nhex b st m
+put f 2 ot_sy_nhex b st t
+put f 3 long ot_sy_ndec b st
+bad = or lt get f 0 0 lt get f 1 0
+bad = or bad lt get f 2 0
+if or bad gt get f 2 64
+ret false
+end
+ret ot_syh_chk alg k m t f
+end
+fn ot_syh_chk alg ulong k view uchar 65536 m view uchar 65536 t view uchar 65536 f view long 4 to bool
+o = new uchar 64 0
+kn = ulong get f 0
+mn = ulong get f 1
+hl = ot_hm_mac alg view part k 0 kn view part m 0 mn o
+if eq hl 0
+ret false
+end
+tn = ulong get f 2
+ok = ot_sy_eq o t tn
+if eq get f 3 1
+ret ok
+end
+ret not ok
+end
+fn ot_syh_file fd int b edit uchar * r edit ulong 4 to void
+st = new ulong 10 0
+k = new uchar 65536 0
+m = new uchar 65536 0
+t = new uchar 65536 0
+while ot_sy_line fd b st bound 9223372036854775807
+n = ot_sy_tok b st
+if ot_sy_is b st ot_syh_tt
+ot_sy_res r ot_syh_rec b st k m t ot_syh_area st
+end
+end
+if eq get st 2 2
+put r 1 add get r 1 1
+end
+end
+fn main to int
+b = new uchar 1048576 0
+pth = new uchar 4096 0
+r = new ulong 4 0
+st = new ulong 10 0
+na = argcnt
+i = ulong 1
+while lt i ulong na bound 4096
+fd = ot_sy_open i pth
+if lt fd 0
+put r 1 add get r 1 1
+ot_sy_bad ot_syh_area i st
+else
+ot_syh_file fd b r
+cl = fclose fd
+end
+i = add i 1
+end
+ret ot_sy_done ot_syh_area get r 0 get r 1
+end

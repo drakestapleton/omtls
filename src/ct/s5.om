@@ -1,0 +1,167 @@
+note omtls SHA-384 / SHA-512 constant-time core (FIPS 180-4 sections 4.1.3, 4.2.3, 5.3.4, 5.3.5, 6.4).
+note CT core rules: scalars and sized arrays only, every loop unrolled, every index a constant, no branch.
+note wolfram: Table[IntegerString[Floor[FractionalPart[CubeRoot[Prime[i]]]*2^64],16,16],{i,1,80}] gives K below;
+note wolfram: Table[IntegerString[Floor[FractionalPart[Sqrt[Prime[i]]]*2^64],16,16],{i,1,8}] gives the SHA-512 IV,
+note wolfram: the same for i 9..16 gives the SHA-384 IV (FIPS 180-4 5.3.4). All three match the FIPS 180-4 tables.
+note Message schedule: w[0..15] the block's big-endian words, w[t] = s1(w[t-2]) + w[t-7] + s0(w[t-15]) + w[t-16].
+fn ot_s5_sch m view ulong 16 w edit ulong 80 to void
+for i ulong 16 unroll
+put w i get m i
+end
+for j ulong 4 unroll
+for i ulong 16 unroll
+x = get w add add mul j 16 i 14
+y = get w add add mul j 16 i 1
+x = xor xor rotr x 19 rotr x 61 shr x 6
+y = xor xor rotr y 1 rotr y 8 shr y 7
+put w add add mul j 16 i 16 add add add x get w add add mul j 16 i 9 y get w add mul j 16 i
+end
+end
+end
+note w[t] + K[t] for every round, so the rounds read one word per step.
+fn ot_s5_addk w edit ulong 80 to void
+put w 0 add get w 0 0x428a2f98d728ae22
+put w 1 add get w 1 0x7137449123ef65cd
+put w 2 add get w 2 0xb5c0fbcfec4d3b2f
+put w 3 add get w 3 0xe9b5dba58189dbbc
+put w 4 add get w 4 0x3956c25bf348b538
+put w 5 add get w 5 0x59f111f1b605d019
+put w 6 add get w 6 0x923f82a4af194f9b
+put w 7 add get w 7 0xab1c5ed5da6d8118
+put w 8 add get w 8 0xd807aa98a3030242
+put w 9 add get w 9 0x12835b0145706fbe
+put w 10 add get w 10 0x243185be4ee4b28c
+put w 11 add get w 11 0x550c7dc3d5ffb4e2
+put w 12 add get w 12 0x72be5d74f27b896f
+put w 13 add get w 13 0x80deb1fe3b1696b1
+put w 14 add get w 14 0x9bdc06a725c71235
+put w 15 add get w 15 0xc19bf174cf692694
+put w 16 add get w 16 0xe49b69c19ef14ad2
+put w 17 add get w 17 0xefbe4786384f25e3
+put w 18 add get w 18 0xfc19dc68b8cd5b5
+put w 19 add get w 19 0x240ca1cc77ac9c65
+put w 20 add get w 20 0x2de92c6f592b0275
+put w 21 add get w 21 0x4a7484aa6ea6e483
+put w 22 add get w 22 0x5cb0a9dcbd41fbd4
+put w 23 add get w 23 0x76f988da831153b5
+put w 24 add get w 24 0x983e5152ee66dfab
+put w 25 add get w 25 0xa831c66d2db43210
+put w 26 add get w 26 0xb00327c898fb213f
+put w 27 add get w 27 0xbf597fc7beef0ee4
+put w 28 add get w 28 0xc6e00bf33da88fc2
+put w 29 add get w 29 0xd5a79147930aa725
+put w 30 add get w 30 0x6ca6351e003826f
+put w 31 add get w 31 0x142929670a0e6e70
+put w 32 add get w 32 0x27b70a8546d22ffc
+put w 33 add get w 33 0x2e1b21385c26c926
+put w 34 add get w 34 0x4d2c6dfc5ac42aed
+put w 35 add get w 35 0x53380d139d95b3df
+put w 36 add get w 36 0x650a73548baf63de
+put w 37 add get w 37 0x766a0abb3c77b2a8
+put w 38 add get w 38 0x81c2c92e47edaee6
+put w 39 add get w 39 0x92722c851482353b
+put w 40 add get w 40 0xa2bfe8a14cf10364
+put w 41 add get w 41 0xa81a664bbc423001
+put w 42 add get w 42 0xc24b8b70d0f89791
+put w 43 add get w 43 0xc76c51a30654be30
+put w 44 add get w 44 0xd192e819d6ef5218
+put w 45 add get w 45 0xd69906245565a910
+put w 46 add get w 46 0xf40e35855771202a
+put w 47 add get w 47 0x106aa07032bbd1b8
+put w 48 add get w 48 0x19a4c116b8d2d0c8
+put w 49 add get w 49 0x1e376c085141ab53
+put w 50 add get w 50 0x2748774cdf8eeb99
+put w 51 add get w 51 0x34b0bcb5e19b48a8
+put w 52 add get w 52 0x391c0cb3c5c95a63
+put w 53 add get w 53 0x4ed8aa4ae3418acb
+put w 54 add get w 54 0x5b9cca4f7763e373
+put w 55 add get w 55 0x682e6ff3d6b2b8a3
+put w 56 add get w 56 0x748f82ee5defb2fc
+put w 57 add get w 57 0x78a5636f43172f60
+put w 58 add get w 58 0x84c87814a1f0ab72
+put w 59 add get w 59 0x8cc702081a6439ec
+put w 60 add get w 60 0x90befffa23631e28
+put w 61 add get w 61 0xa4506cebde82bde9
+put w 62 add get w 62 0xbef9a3f7b2c67915
+put w 63 add get w 63 0xc67178f2e372532b
+put w 64 add get w 64 0xca273eceea26619c
+put w 65 add get w 65 0xd186b8c721c0c207
+put w 66 add get w 66 0xeada7dd6cde0eb1e
+put w 67 add get w 67 0xf57d4f7fee6ed178
+put w 68 add get w 68 0x6f067aa72176fba
+put w 69 add get w 69 0xa637dc5a2c898a6
+put w 70 add get w 70 0x113f9804bef90dae
+put w 71 add get w 71 0x1b710b35131c471b
+put w 72 add get w 72 0x28db77f523047d84
+put w 73 add get w 73 0x32caab7b40c72493
+put w 74 add get w 74 0x3c9ebe0a15c9bebc
+put w 75 add get w 75 0x431d67c49c100d4c
+put w 76 add get w 76 0x4cc5d4becb3e42b6
+put w 77 add get w 77 0x597f299cfc657e2a
+put w 78 add get w 78 0x5fcb6fab3ad6faec
+put w 79 add get w 79 0x6c44198c4a475817
+end
+note 80 rounds over the chaining value s (Ch, Maj, Sigma0, Sigma1 of FIPS 180-4 4.1.3), then s += a..h.
+fn ot_s5_rnd s edit ulong 8 w view ulong 80 to void
+a = get s 0
+b = get s 1
+c = get s 2
+d = get s 3
+e = get s 4
+f = get s 5
+g = get s 6
+hh = get s 7
+for j ulong 5 unroll
+for i ulong 16 unroll
+t = add hh get w add mul j 16 i
+t = add t xor xor rotr e 14 rotr e 18 rotr e 41
+t = add t xor and e f and not e g
+u = xor xor rotr a 28 rotr a 34 rotr a 39
+u = add u or and a b and c or a b
+hh = g
+g = f
+f = e
+e = add d t
+d = c
+c = b
+b = a
+a = add t u
+end
+end
+put s 0 add get s 0 a
+put s 1 add get s 1 b
+put s 2 add get s 2 c
+put s 3 add get s 3 d
+put s 4 add get s 4 e
+put s 5 add get s 5 f
+put s 6 add get s 6 g
+put s 7 add get s 7 hh
+end
+note One 128-byte block (16 big-endian words m) into the chaining value s; w is the caller's scratch (a local `new`
+note in the core would emit a fill loop with a branch). w holds message-derived words afterwards: callers clear it.
+fn ot_s5_blk s edit ulong 8 m view ulong 16 w edit ulong 80 to void
+ot_s5_sch m w
+ot_s5_addk w
+ot_s5_rnd s w
+end
+note The initial hash values (public constants): SHA-512, then SHA-384.
+fn ot_s5_iv5 s edit ulong 8 to void
+put s 0 0x6a09e667f3bcc908
+put s 1 0xbb67ae8584caa73b
+put s 2 0x3c6ef372fe94f82b
+put s 3 0xa54ff53a5f1d36f1
+put s 4 0x510e527fade682d1
+put s 5 0x9b05688c2b3e6c1f
+put s 6 0x1f83d9abfb41bd6b
+put s 7 0x5be0cd19137e2179
+end
+fn ot_s5_iv3 s edit ulong 8 to void
+put s 0 0xcbbb9d5dc1059ed8
+put s 1 0x629a292a367cd507
+put s 2 0x9159015a3070dd17
+put s 3 0x152fecd8f70e5939
+put s 4 0x67332667ffc00b31
+put s 5 0x8eb44a8768581511
+put s 6 0xdb0c2e0d64f98fa7
+put s 7 0x47b5481dbefa4fa4
+end

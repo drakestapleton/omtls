@@ -1,0 +1,677 @@
+om2
+note SPDX-License-Identifier: Apache-2.0
+note boot.om: build one omtls unit with the pinned compiler. It is the only program built by hand:
+note   mkdir -p build && ./omc < tools/boot.om > build/boot && chmod 755 build/boot
+note usage: build/boot UNIT [MUTANTS-FILE MUTANT-NAME]
+note   Reads units/UNIT.list (one source path per line, blank lines ignored) and writes build/UNIT.om: the line
+note   "om2", then every listed file with its own "om2" lines dropped and a leading "export fn " read as "fn ".
+note   Runs ./omc on it (stdin build/UNIT.om, stdout build/UNIT.new, stderr build/UNIT.err) and on success
+note   renames build/UNIT.new to build/UNIT (mode 755). With a mutant, the mutant line
+note   "NAME|FILE|ORIGINAL LINE|REPLACEMENT LINE" must match exactly one line of FILE in the unit; the output is
+note   build/UNIT.mut instead.
+note Exit: 0 built, 1 the compiler refused (its stderr is copied to ours), 2 usage or I/O, 3 the mutant does not
+note   apply exactly once.
+note Boundaries: the unit is at most 8388607 bytes, the compiler's own input boundary (OMEGESE 9.6); a larger
+note   unit is refused (exit 2) with that reason. The pin of ./omc is checked by the gate, not here.
+const BT_MAX ulong 8388607
+global bt_out uchar 8388608
+global bt_in uchar 8388608
+global bt_list uchar 8388608
+global bt_mut uchar 8388608
+global bt_v ulong 32
+global bt_unit uchar 4096
+global bt_path uchar 8192
+global bt_cur uchar 8192
+global bt_mname uchar 8192
+global bt_mfile uchar 8192
+global bt_mold uchar 1048576
+global bt_mnew uchar 1048576
+global bt_pk uchar 20000
+text bt_t_units "units/"
+text bt_t_list ".list"
+text bt_t_build "build/"
+text bt_t_om ".om"
+text bt_t_new ".new"
+text bt_t_err ".err"
+text bt_t_mut ".mut"
+text bt_t_omc "./omc"
+text bt_t_om2 "om2"
+text bt_t_export "export fn "
+text bt_t_fn "fn "
+text bt_t_nl "\n"
+text bt_t_usage "usage: build/boot UNIT [MUTANTS-FILE MUTANT-NAME]\n"
+text bt_t_badname "boot: UNIT must be letters, digits, '_', '-' or '.'\n"
+text bt_t_io "boot: cannot read or write "
+text bt_t_big "boot: the unit is larger than 8388607 bytes, the compiler's input boundary\n"
+text bt_t_refused "boot: omc refused build/"
+text bt_t_exit ".om, exit "
+text bt_t_mutapply "boot: the mutant does not match exactly one line, matches="
+text bt_t_mutnone "boot: no such mutant: "
+text bt_t_mutbad "boot: malformed mutant line (want NAME|FILE|ORIGINAL|REPLACEMENT): "
+text bt_t_built "boot: built build/"
+text bt_t_bytes " bytes of source\n"
+
+note ---- output to stderr ----
+fn bt_say t view uchar * to void
+k = write 2 t 0 len t
+end
+fn bt_num n ulong to void
+d = new uchar 24 0
+i = ulong 24
+v = n
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+k = write 2 d i sub 24 i
+end
+fn bt_saypath to void
+k = write 2 bt_path 0 get bt_v 6
+k = write 2 bt_t_nl 0 1
+end
+
+note ---- path in bt_path, its length in bt_v[6] ----
+fn bt_pclear to void
+put bt_v 6 0
+end
+fn bt_padd t view uchar * to void
+p = get bt_v 6
+for i ulong len t
+put bt_path add p i get t i
+end
+put bt_v 6 add p len t
+end
+fn bt_paddunit to void
+p = get bt_v 6
+for i ulong get bt_v 7
+put bt_path add p i get bt_unit i
+end
+put bt_v 6 add p get bt_v 7
+end
+
+note ---- read the file named by bt_path into bt_in (length bt_v[1]); false when it cannot be read whole ----
+fn bt_load to bool
+fd = fopen bt_path 0 get bt_v 6 0 0
+if lt fd 0
+ret false
+end
+n = ulong 0
+ok = true
+while true bound 9223372036854775807
+if ge n BT_MAX
+ok = false
+break
+end
+k = read int fd bt_in n sub BT_MAX n
+if eq k -4
+continue
+end
+if lt k 0
+ok = false
+break
+end
+if eq k 0
+break
+end
+n = add n ulong k
+end
+z = fclose int fd
+put bt_v 1 n
+ret ok
+end
+
+note ---- append to bt_out (length bt_v[0]); false when the unit would pass the compiler boundary ----
+fn bt_room n ulong to bool
+if gt add get bt_v 0 n BT_MAX
+put bt_v 9 1
+ret false
+end
+ret true
+end
+fn bt_emitt t view uchar * to void
+if not bt_room len t
+ret
+end
+p = get bt_v 0
+for i ulong len t
+put bt_out add p i get t i
+end
+put bt_v 0 add p len t
+end
+fn bt_emitin s ulong e ulong to void
+if not bt_room sub e s
+ret
+end
+p = get bt_v 0
+for i ulong sub e s
+put bt_out add p i get bt_in add s i
+end
+put bt_v 0 add p sub e s
+end
+fn bt_emitnew to void
+n = get bt_v 13
+if not bt_room n
+ret
+end
+p = get bt_v 0
+for i ulong n
+put bt_out add p i get bt_mnew i
+end
+put bt_v 0 add p n
+end
+
+note ---- comparisons against globals (globals cannot be passed, so each comparison names its arrays) ----
+fn bt_inist s ulong n ulong t view uchar * to bool
+if ne n len t
+ret false
+end
+for i ulong n
+if ne get bt_in add s i get t i
+ret false
+end
+end
+ret true
+end
+fn bt_inprefix s ulong e ulong t view uchar * to bool
+if lt sub e s len t
+ret false
+end
+ret bt_inist s len t t
+end
+fn bt_inisold s ulong n ulong to bool
+if ne n get bt_v 12
+ret false
+end
+for i ulong n
+if ne get bt_in add s i get bt_mold i
+ret false
+end
+end
+ret true
+end
+fn bt_curismfile to bool
+if ne get bt_v 8 get bt_v 11
+ret false
+end
+for i ulong get bt_v 8
+if ne get bt_cur i get bt_mfile i
+ret false
+end
+end
+ret true
+end
+
+note ---- one source file (already in bt_in) into bt_out ----
+fn bt_source to void
+n = get bt_v 1
+mf = false
+if eq get bt_v 4 1
+mf = bt_curismfile
+end
+p = ulong 0
+while lt p n bound 9223372036854775807
+q = p
+while lt q n bound 9223372036854775807
+if eq get bt_in q 10
+break
+end
+q = add q 1
+end
+if bt_inist p sub q p bt_t_om2
+p = add q 1
+continue
+end
+done = false
+if mf
+if bt_inisold p sub q p
+put bt_v 5 add get bt_v 5 1
+bt_emitnew
+done = true
+end
+end
+if not done
+if bt_inprefix p q bt_t_export
+bt_emitt bt_t_fn
+bt_emitin add p len bt_t_export q
+else
+bt_emitin p q
+end
+end
+bt_emitt bt_t_nl
+p = add q 1
+end
+end
+
+note ---- the mutant: find NAME in the mutants file (in bt_in) and split its fields into globals ----
+fn bt_mutfind to bool
+n = get bt_v 1
+p = ulong 0
+while lt p n bound 9223372036854775807
+q = p
+while lt q n bound 9223372036854775807
+if eq get bt_in q 10
+break
+end
+q = add q 1
+end
+m = get bt_v 10
+hit = false
+if gt sub q p m
+if eq get bt_in add p m 124
+hit = true
+for i ulong m
+if ne get bt_in add p i get bt_mname i
+hit = false
+break
+end
+end
+end
+end
+if hit
+ret bt_mutsplit add add p m 1 q
+end
+p = add q 1
+end
+bt_say bt_t_mutnone
+k = write 2 bt_mname 0 get bt_v 10
+k = write 2 bt_t_nl 0 1
+exit 3
+end
+fn bt_mutsplit s ulong e ulong to bool
+note fields: FILE | ORIGINAL | REPLACEMENT (the replacement is the rest of the line)
+a = s
+while lt a e bound 9223372036854775807
+if eq get bt_in a 124
+break
+end
+a = add a 1
+end
+b = add a 1
+while lt b e bound 9223372036854775807
+if eq get bt_in b 124
+break
+end
+b = add b 1
+end
+if or ge a e ge b e
+ret false
+end
+if gt sub a s 8192
+ret false
+end
+if gt sub b add a 1 1048576
+ret false
+end
+if gt sub e add b 1 1048576
+ret false
+end
+for i ulong sub a s
+put bt_mfile i get bt_in add s i
+end
+put bt_v 11 sub a s
+for i ulong sub b add a 1
+put bt_mold i get bt_in add add a 1 i
+end
+put bt_v 12 sub b add a 1
+for i ulong sub e add b 1
+put bt_mnew i get bt_in add add b 1 i
+end
+put bt_v 13 sub e add b 1
+ret true
+end
+
+note ---- write bt_out to the file named by bt_path ----
+fn bt_store to bool
+fd = fopen bt_path 0 get bt_v 6 577 420
+if lt fd 0
+ret false
+end
+p = ulong 0
+n = get bt_v 0
+while lt p n bound 9223372036854775807
+k = write int fd bt_out p sub n p
+if eq k -4
+continue
+end
+if le k 0
+z = fclose int fd
+ret false
+end
+p = add p ulong k
+end
+z = fclose int fd
+ret true
+end
+
+note ---- packed lists in bt_pk (length bt_v[14]) ----
+fn bt_pkstart count ulong to void
+put bt_pk 0 uchar and count 255
+put bt_pk 1 uchar shr count 8
+put bt_v 14 2
+end
+fn bt_pkpath to void
+note append the path in bt_path as one record
+n = get bt_v 6
+p = get bt_v 14
+put bt_pk p uchar and n 255
+put bt_pk add p 1 uchar shr n 8
+for i ulong n
+put bt_pk add add p 2 i get bt_path i
+end
+put bt_v 14 add add p 2 n
+end
+
+note ---- the output path: build/UNIT then the suffix ----
+fn bt_outpath sfx view uchar * to void
+bt_pclear
+bt_padd bt_t_build
+bt_paddunit
+bt_padd sfx
+end
+fn bt_outfinal to void
+bt_pclear
+bt_padd bt_t_build
+bt_paddunit
+note a mutant build already has ".mut" in its unit name
+end
+
+note ---- run ./omc with redirections; returns its exit status (or 300+ for a signal, 400 for I/O) ----
+fn bt_omc to ulong
+bt_outpath bt_t_om
+fi = fopen bt_path 0 get bt_v 6 0 0
+bt_outpath bt_t_new
+z = unlink bt_path 0 get bt_v 6
+fo = fopen bt_path 0 get bt_v 6 577 493
+bt_outpath bt_t_err
+fe = fopen bt_path 0 get bt_v 6 577 420
+if or or lt fi 0 lt fo 0 lt fe 0
+ret 400
+end
+bt_pclear
+bt_padd bt_t_omc
+bt_pkstart 1
+bt_pkpath
+pid = fork
+if lt pid 0
+ret 400
+end
+if eq pid 0
+if lt dupfd int fi 0 0 0
+exit 126
+end
+if lt dupfd int fo 1 0 0
+exit 126
+end
+if lt dupfd int fe 2 0 0
+exit 126
+end
+r = execprog bt_pk 0 get bt_v 14
+exit 127
+end
+z = fclose int fi
+z = fclose int fo
+z = fclose int fe
+b = new uchar 4 0
+while true bound 9223372036854775807
+w = waitpid int pid b 0 4 0
+if eq w pid
+break
+end
+if ne w -4
+ret 400
+end
+end
+st = or or ulong get b 0 shl ulong get b 1 8 or shl ulong get b 2 16 shl ulong get b 3 24
+if eq and st 127 0
+ret and shr st 8 255
+end
+ret add 300 and st 127
+end
+
+fn bt_copyerr to void
+bt_outpath bt_t_err
+if bt_load
+k = write 2 bt_in 0 get bt_v 1
+end
+end
+
+fn bt_ioerr to void
+bt_say bt_t_io
+bt_saypath
+exit 2
+end
+
+note ---- the unit list into bt_list (length bt_v[2]); a line "@PATH" is replaced by the lines of list file PATH
+note      (one level: an included list does not include others) ----
+fn bt_expand to bool
+n = get bt_v 1
+for i ulong n
+put bt_mut i get bt_in i
+end
+put bt_v 2 0
+p = ulong 0
+while lt p n bound 9223372036854775807
+q = p
+while lt q n bound 9223372036854775807
+if eq get bt_mut q 10
+break
+end
+q = add q 1
+end
+inc = false
+if gt q p
+inc = eq get bt_mut p 64
+end
+if inc
+if not bt_include add p 1 q
+ret false
+end
+else
+bt_listadd p q
+end
+p = add q 1
+end
+ret true
+end
+fn bt_listadd s ulong e ulong to void
+o = get bt_v 2
+for i ulong sub e s
+put bt_list add o i get bt_mut add s i
+end
+put bt_list add o sub e s 10
+put bt_v 2 add add o sub e s 1
+end
+fn bt_include s ulong e ulong to bool
+bt_pclear
+m = e
+while gt m s bound 9223372036854775807
+lc = get bt_mut sub m 1
+if and ne lc 32 ne lc 13
+break
+end
+m = sub m 1
+end
+for i ulong sub m s
+put bt_path i get bt_mut add s i
+end
+put bt_v 6 sub m s
+if not bt_load
+ret false
+end
+o = get bt_v 2
+k = get bt_v 1
+for i ulong k
+put bt_list add o i get bt_in i
+end
+put bt_list add o k 10
+put bt_v 2 add add o k 1
+ret true
+end
+
+fn bt_nameok to bool
+for i ulong get bt_v 7
+ch = get bt_unit i
+lo = and ge ch 97 le ch 122
+dg = and ge ch 48 le ch 57
+pu = or eq ch 95 or eq ch 45 eq ch 46
+if not or or lo dg pu
+ret false
+end
+if and eq i 0 eq ch 46
+ret false
+end
+end
+ret true
+end
+
+fn main to int
+c = ulong argcnt
+if and ne c 2 ne c 4
+bt_say bt_t_usage
+ret 2
+end
+k = argread 1 bt_unit 0 4096
+if or le k 0 gt k 200
+bt_say bt_t_usage
+ret 2
+end
+put bt_v 7 ulong k
+if not bt_nameok
+bt_say bt_t_badname
+ret 2
+end
+if eq c 4
+k = argread 3 bt_mname 0 8192
+if le k 0
+bt_say bt_t_usage
+ret 2
+end
+put bt_v 10 ulong k
+k = argread 2 bt_path 0 8192
+if le k 0
+bt_say bt_t_usage
+ret 2
+end
+put bt_v 6 ulong k
+if not bt_load
+bt_ioerr
+end
+if not bt_mutfind
+bt_say bt_t_mutbad
+k = write 2 bt_mname 0 get bt_v 10
+k = write 2 bt_t_nl 0 1
+ret 3
+end
+put bt_v 4 1
+end
+note the unit list
+bt_pclear
+bt_padd bt_t_units
+bt_paddunit
+bt_padd bt_t_list
+if not bt_load
+bt_ioerr
+end
+if not bt_expand
+bt_ioerr
+end
+ln = get bt_v 2
+if eq get bt_v 4 1
+u = get bt_v 7
+for i ulong 4
+put bt_unit add u i get bt_t_mut i
+end
+put bt_v 7 add u 4
+end
+put bt_v 0 0
+bt_emitt bt_t_om2
+bt_emitt bt_t_nl
+p = ulong 0
+while lt p ln bound 9223372036854775807
+q = p
+while lt q ln bound 9223372036854775807
+if eq get bt_list q 10
+break
+end
+q = add q 1
+end
+s = p
+e = q
+while lt s e bound 9223372036854775807
+if ne get bt_list s 32
+break
+end
+s = add s 1
+end
+while gt e s bound 9223372036854775807
+lc = get bt_list sub e 1
+if and ne lc 32 ne lc 13
+break
+end
+e = sub e 1
+end
+if gt e s
+if gt sub e s 8000
+bt_say bt_t_usage
+ret 2
+end
+bt_pclear
+for i ulong sub e s
+put bt_path i get bt_list add s i
+put bt_cur i get bt_list add s i
+end
+put bt_v 6 sub e s
+put bt_v 8 sub e s
+if not bt_load
+bt_ioerr
+end
+bt_source
+end
+p = add q 1
+end
+if eq get bt_v 9 1
+bt_say bt_t_big
+ret 2
+end
+if eq get bt_v 4 1
+if ne get bt_v 5 1
+bt_say bt_t_mutapply
+bt_num get bt_v 5
+bt_say bt_t_nl
+ret 3
+end
+end
+bt_outpath bt_t_om
+if not bt_store
+bt_ioerr
+end
+st = bt_omc
+if ne st 0
+bt_copyerr
+bt_say bt_t_refused
+k = write 2 bt_unit 0 get bt_v 7
+bt_say bt_t_exit
+bt_num st
+bt_say bt_t_nl
+ret 1
+end
+note rename build/UNIT.new to build/UNIT (or build/UNIT.mut)
+bt_pkstart 2
+bt_outpath bt_t_new
+bt_pkpath
+bt_outfinal
+bt_pkpath
+r = renames bt_pk 0 get bt_v 14 0
+if lt r 0
+bt_ioerr
+end
+bt_say bt_t_built
+k = write 2 bt_unit 0 get bt_v 7
+note (the unit name already ends in .mut for a mutant)
+bt_say bt_t_nl
+ret 0
+end

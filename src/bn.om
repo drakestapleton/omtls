@@ -1,0 +1,273 @@
+note SPDX-License-Identifier: Apache-2.0
+note Public-data arithmetic. Little-endian radix 2^32 limbs, each held in ulong.
+note 512 limbs is a stack-sized limit of this compiler without runtime allocation, not key policy.
+note Context: limb count, -n[0]^-1 mod 2^32, then 512 modulus limbs.
+note Internal callers keep limbs normalized and operands below the modulus.
+fn ot_bn_copy o edit ulong 512 a view ulong 512 to void
+for i ulong 512
+put o i get a i
+end
+end
+fn ot_bn_import o edit ulong 512 a view uchar * to bool
+for i ulong 512
+put o i 0
+end
+if gt len a 2048
+ret false
+end
+for i ulong len a
+j = shr i 2
+v = shl ulong get a sub sub len a 1 i mul and i 3 8
+put o j or get o j v
+end
+ret true
+end
+fn ot_bn_export a view ulong 512 o edit uchar * to bool
+if gt len o 2048
+ret false
+end
+for i ulong len o
+v = get a shr i 2
+s = mul and i 3 8
+b = uchar and shr v s 255
+j = sub sub len o 1 i
+put o j b
+end
+ret true
+end
+fn ot_bn_cmp a view ulong 512 b view ulong 512 k ulong to int
+for j ulong k
+i = sub sub k 1 j
+if lt get a i get b i
+ret -1
+end
+if gt get a i get b i
+ret 1
+end
+end
+ret 0
+end
+fn ot_bn_zero a view ulong 512 k ulong to bool
+v = ulong 0
+for i ulong k
+v = or v get a i
+end
+ret eq v 0
+end
+fn ot_bn_sub a edit ulong 512 b view ulong 512 k ulong to ulong
+carry = ulong 0
+for i ulong k
+v = sub sub get a i get b i carry
+put a i and v 0xffffffff
+carry = shr v 63
+end
+ret carry
+end
+fn ot_bn_add a edit ulong 512 b view ulong 512 k ulong to ulong
+carry = ulong 0
+for i ulong k
+v = add add get a i get b i carry
+put a i and v 0xffffffff
+carry = shr v 32
+end
+ret carry
+end
+fn ot_bn_ge a view ulong 512 c view ulong 514 to bool
+k = get c 0
+for j ulong k
+i = sub sub k 1 j
+if lt get a i get c add i 2
+ret false
+end
+if gt get a i get c add i 2
+ret true
+end
+end
+ret true
+end
+fn ot_bn_reduce a edit ulong 512 c view ulong 514 to void
+borrow = ulong 0
+for i ulong get c 0
+v = sub sub get a i get c add i 2 borrow
+put a i and v 0xffffffff
+borrow = shr v 63
+end
+end
+fn ot_bn_twice a edit ulong 512 c view ulong 514 to void
+carry = ulong 0
+for i ulong get c 0
+v = add shl get a i 1 carry
+put a i and v 0xffffffff
+carry = shr v 32
+end
+if or ne carry 0 ot_bn_ge a c
+ot_bn_reduce a c
+end
+end
+fn ot_bn_ctx c edit ulong 514 n view ulong 512 to bool
+k = ulong 512
+while gt k 0 bound 512
+if ne get n sub k 1 0
+break
+end
+k = sub k 1
+end
+if eq k 0
+ret false
+end
+if eq and get n 0 1 0
+ret false
+end
+if eq k 1
+if le get n 0 1
+ret false
+end
+end
+put c 0 k
+v = ulong 1
+for i ulong 5
+v = and mul v sub 2 mul get n 0 v 0xffffffff
+end
+put c 1 and neg v 0xffffffff
+for i ulong 512
+put c add i 2 get n i
+end
+ret true
+end
+fn ot_bn_rr o edit ulong 512 c view ulong 514 to void
+for i ulong 512
+put o i 0
+end
+put o 0 1
+for i ulong mul get c 0 64
+ot_bn_twice o c
+end
+end
+note One CIOS product row: max product + limb + carry = 2^64-1.
+fn ot_bn_row t edit ulong 514 a view ulong 512 v ulong k ulong to void
+carry = ulong 0
+for j ulong k
+w = add mul get a j v get t j
+w = add w carry
+put t j and w 0xffffffff
+carry = shr w 32
+end
+w = add get t k carry
+put t k and w 0xffffffff
+put t add k 1 shr w 32
+end
+fn ot_bn_cancel t edit ulong 514 c view ulong 514 to void
+k = get c 0
+v = and mul get t 0 get c 1 0xffffffff
+carry = ulong 0
+for j ulong k
+w = add mul get c add j 2 v get t j
+w = add w carry
+if gt j 0
+put t sub j 1 and w 0xffffffff
+end
+carry = shr w 32
+end
+w = add get t k carry
+put t sub k 1 and w 0xffffffff
+put t k add get t add k 1 shr w 32
+put t add k 1 0
+end
+fn ot_bn_mont o edit ulong 512 a view ulong 512 b view ulong 512 c view ulong 514 to void
+t = new ulong 514 0
+for i ulong get c 0
+ot_bn_row t a get b i get c 0
+ot_bn_cancel t c
+end
+for i ulong 512
+put o i 0
+end
+for i ulong get c 0
+put o i get t i
+end
+if or ne get t get c 0 0 ot_bn_ge o c
+ot_bn_reduce o c
+end
+end
+fn ot_bn_square a edit ulong 512 c view ulong 514 to void
+b = new ulong 512 0
+o = new ulong 512 0
+ot_bn_copy b a
+ot_bn_mont o a b c
+ot_bn_copy a o
+end
+fn ot_bn_mul a edit ulong 512 b view ulong 512 c view ulong 514 to void
+o = new ulong 512 0
+ot_bn_mont o a b c
+ot_bn_copy a o
+end
+fn ot_bn_modadd a edit ulong 512 b view ulong 512 c view ulong 514 to void
+v = ot_bn_add a b get c 0
+if or ne v 0 ot_bn_ge a c
+ot_bn_reduce a c
+end
+end
+fn ot_bn_modsub a edit ulong 512 b view ulong 512 c view ulong 514 to void
+v = ot_bn_sub a b get c 0
+if ne v 0
+carry = ulong 0
+for i ulong get c 0
+w = add add get a i get c add i 2 carry
+put a i and w 0xffffffff
+carry = shr w 32
+end
+end
+end
+fn ot_bn_powbyte o edit ulong 512 base view ulong 512 c view ulong 514 v uchar to void
+for j ulong 8
+ot_bn_square o c
+if ne and shr v uchar sub 7 j 1 0
+ot_bn_mul o base c
+end
+end
+end
+fn ot_bn_pow o edit ulong 512 a view ulong 512 e view uchar * c view ulong 514 rr view ulong 512 to void
+base = new ulong 512 0
+one = new ulong 512 0
+put one 0 1
+ot_bn_mont base a rr c
+ot_bn_mont o one rr c
+for i ulong len e
+ot_bn_powbyte o base c get e i
+end
+ot_bn_mul o one c
+end
+fn ot_bn_modwork n view uchar * e view uchar * xo edit uchar * to bool
+nn = new ulong 512 0
+xx = new ulong 512 0
+rr = new ulong 512 0
+yy = new ulong 512 0
+cc = new ulong 514 0
+if or eq len n 0 gt len n 2048
+ret false
+end
+if or gt len e 2048 ne len xo len n
+ret false
+end
+ok = ot_bn_import nn n
+ok = ot_bn_import xx xo
+if ge ot_bn_cmp xx nn 512 0
+ret false
+end
+if not ot_bn_ctx cc nn
+ret false
+end
+ot_bn_rr rr cc
+ot_bn_pow yy xx e cc rr
+ret ot_bn_export yy xo
+end
+note In-place big-endian modular exponentiation. False clears xo; no private-key timing guarantee.
+fn ot_bn_modexp n view uchar * e view uchar * xo edit uchar * to bool
+if ot_bn_modwork n e xo
+ret true
+end
+for i ulong len xo bound 9223372036854775807
+put xo i 0
+end
+ret false
+end

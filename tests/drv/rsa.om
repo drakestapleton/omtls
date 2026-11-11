@@ -1,0 +1,615 @@
+note omtls test driver rsa: RSASSA-PKCS1-v1_5 and RSASSA-PSS verification (src/rsa.om) on the converted
+note Wycheproof files in tests/vectors/rsa, after in-memory edge cases on two Wolfram-generated test keys.
+note Usage: rsa FILE... (one line per failed case, then PASS rsa cases=N or FAIL rsa pass=P fail=F), or
+note rsa --bench FILE N: verify the file's first valid case N times; prints bench rsa n=N ns=T.
+note Vector line (8 fields): expected (0 accept, n refuse), type (p PKCS#1, s PSS), param (p: hash bits; s:
+note low 16 bits hash bits, next 16 MGF1 hash bits, high 32 salt length), RSAPublicKey DER hex, message hex or
+note -, digest hex, signature hex, id. The message is hashed with ot_hash and must equal the digest field.
+note ot_rsa_minbits is lowered to 1024 here, so Wycheproof's 1024/1536-bit acceptable SmallModulus cases are
+note accepted; SmallPublicKey (odd e >= 3) is accepted; MissingNull is refused.
+note Test keys (WolframLanguageEvaluator, 2026-11-11): key 1 SeedRandom[20261111], p and q =
+note RandomPrime[{2^1023 + 2^1022, 2^1024 - 1}], n = p q (2048 bits), e = 65537,
+note d = PowerMod[e, -1, (p-1)(q-1)]; checks GCD[e, phi] = 1, Mod[e d, phi] = 1, BitLength[d] = 2047.
+note ot_rsv_s0 = PowerMod[em[0], d, n] and ot_rsv_s131 = PowerMod[em[131], d, n] where em[c] is the
+note EMSA-PKCS1-v1_5 SHA-256 block of digest byte i = (7 i + c) mod 256; c = 131 is the first c in 0..2000
+note with a signature below 2^2040 (a leading zero byte); PowerMod[s0, e, n] == em[0] was True.
+note Key 2: SeedRandom[20261112], p = RandomPrime[{2^1024 + 2^1023, 2^1025 - 1}], q as key 1, n = p q
+note (2049 bits, so PSS has emLen = k - 1), e = 65537, d as key 1; GCD and Mod checks 1.
+text ot_rsv_area "rsa"
+text ot_rsv_t0 "0"
+text ot_rsv_tp "p"
+text ot_rsv_tbench "--bench"
+text ot_rsv_tfailed "FAILED "
+text ot_rsv_tedge "rsa-edge-"
+text ot_rsv_tbn "bench rsa n="
+text ot_rsv_tns " ns="
+text ot_rsv_tnl "\n"
+text ot_rsv_targ "argument "
+text ot_rsv_di "3031300d060960864801650304020105000420"
+text ot_rsv_dinn "302f300b0609608648016503040201"
+text ot_rsv_dinn2 "0420"
+text ot_rsv_kn1 "b80a6601c2c471195734dd5c83552b7cd0a2f204dad2edb21365c78992560f2a5f7b679f0f3e9f35b90378f71fb6ee21de2c963134133ba20cfe3925c0dcc7dcc81dc1efae84f9df76ecfee15b9cefaaef5b94ae741998c7e6443adbda6f739f216dd76b5eb3e72b4fee7577fa941027f8f735eae1d0fb2a7770aed272bbf568017189a106ce2096cee003356ca857c812b39313a2c9a42ddc21a87cadd1466be92b9659f27768d8a407fb74dbada2945898f6eeb00c7cccd145f44fd7fa98f2a676131944a6744d8718f670a4e9a874f1b242718baef1f1884cbf922ce55ce85461e9f96d8755a4090da50e2e5306a8979480399b8bd855e25be4f9f7855da5"
+text ot_rsv_kd1 "6505a034bb3aa572698225385107015604184d8d08a8dbbcf214de50cfb8d99e42c7347c051c34bc82903b683b4a68b0c289eaef9b4c2b61aa8c29c665754b680f98f609a0dc71648e9d4cd35b3c6bfa8264dcda5df466fee390f4561633335e5835391840e5b3b0fcb1425dd7784ade06357cad2fc34cfb6490c005d8e0ffb567305b51e11d73104fd3e53b323475fb8493a898c8a1ef61c3773fbfa44fa44f20e71a83f5fa2dcc3eba034245027eaabd446d56e373ea34394a1a08f9f1ee2c963595db48de1aba0b1ec40fe5f4e909390110ac970cbe6e796ee52f557994ec2b517aa39ee2c622cee75a1b9a663b784886083223f17f1ebe0fc6d55e130301"
+text ot_rsv_s0 "82ae12c003dbf2a548328608801ca0e3850d03d3f1326c9ad5963df85f220cc7b611fdf27154a13033d2b027c2b1266780c9e124f685ed0ec5beebfb57061ca00d33b71d569799c5a41f28df5cbecf889fe37c0f12a1a4afb902cc002459a4ba26482fb73684e22745f92c5fa2b6c8e4b13fd0ec00dbe48e87df8eac039a172a0f3814dc42f0a2de16f4561730b49e0b8cc42ca4479c842104065f06a485107a9e25c9a8476353bea5b4cdeb102e1c2a85d48ec5ac01fbef71503207c82f15df99f5496abc34e8c5ae6fc534e8e16e2ff8dbf0a3022eedb2206c97a2a7928141afed9604fad81f898b6d77833fce3f2a1530d110d2cd14e7e2bf0dc32f9f43ce"
+text ot_rsv_s131 "00304c9f27dca6a462d4f977f73281e8972ba073bf283d9c22dee4aec0ec4f5fa2a4ffbf299ac6d50fd76d03b9d4b4b3af5add6f5a23808eab433f1b3e4b182b5ae2d5dd3a05a86df028fa09652a452f03830090548bcc1a34b7d4561f9c0d209d0d785323c91d92bc2f2981fca1caa29fecd0b0de45944ce20b5b7ad66e77e97d14c0845ab6bd1044c2321e6762f32a705c32d2d4b964f6df9b164ff8d887c4dc9eff6bbfee9605cceb5c7b5cb960cde0ac15519e7ccc37fda4bf991e372ba2b8f98ebfbeba58e52518089f7910ade2fbf45b101105ad450e55765f3eaedf2ea025480586e3c6da0cdb11f666cd38fd40caed1dbabf5e32686a8b9b491c8e96"
+text ot_rsv_kn2 "01526c6b15cd31e18aad7d390f63cc3ec6b8316bc3cd325831aa5f13b71360c37c5ed47c02b21bd366ade43ea601e9374db08d5da3fd2bdd0d19198ae1a9abfd615b7f4638a72c42d5dfc271741ebdda5c6b44289d7fd83a287254d4ecdac86c54f695aa89b00e9dad3d62f6673822f77fddc811c0848ff926cc12c9a1b7ee864a2fa6fe92ae5d9dc7f81fed9218d693b791ec06b9d143f6b8d981e1605304a8afd7e073730650c567d450b5fe10b714c40d445f55726e8b2ea11577a2d4504de3ceae1b8f55257bfbfbdac2bdb1f7de7c5d70dbd6f63c37822c984bed601467882647a18bf4ea268307454d92df8adc8657c467c7179aa9d75f7ce6e9a4be18cd"
+text ot_rsv_kd2 "00713f9cba27f7783d3aff3b97fdd27c736d720458fa92cd569967c5a62f12e377fc17e903d1ec63dae97806caf0bac569f719e76b182e94836c91d29adf77918c01dd5e7758e203dfa4486244f4809dd0ed885a7b122c1e92286860f47de631f260ae06ea9a82d99afe7ede6bfe2a1d5ea9ade8dadec17b23d388b9f6a72167c81b45dab551a90cfc0478522ddf0c9e75cb735f1ad3f318bca9aa821bf9e4473dcf78007ee9b7d23c332e30e26fd614d667d091fa3660393a529097a081ce2b20cc6243f854d63af107a24fb1ca307222d92ff22be5a05dd50d0cef5f870027e8c940c4b45872760d6d9bbbaa054870cca3bd2bd401b6bb9b3eb2719129a27755"
+note Hex text into o; gives the byte count.
+fn ot_rsv_unhex t view uchar * o edit uchar * to ulong
+n = shr len t 1
+for i ulong n
+hi = ot_sy_hv get t shl i 1
+lo = ot_sy_hv get t add shl i 1 1
+put o i uchar or shl hi 4 lo
+end
+ret n
+end
+note Test key id (1 or 2): modulus (d false) or private exponent (d true) into o; gives the byte count.
+fn ot_rsv_key o edit uchar 2048 id ulong d bool to ulong
+for i ulong 2048
+put o i 0
+end
+if eq id 1
+if d
+ret ot_rsv_unhex ot_rsv_kd1 part o 0 2048
+end
+ret ot_rsv_unhex ot_rsv_kn1 part o 0 2048
+end
+if d
+ret ot_rsv_unhex ot_rsv_kd2 part o 0 2048
+end
+ret ot_rsv_unhex ot_rsv_kn2 part o 0 2048
+end
+note Load test key id with e = 65537.
+fn ot_rsv_load id ulong to bool
+nb = new uchar 2048 0
+eb = new uchar 3 0
+k = ot_rsv_key nb id false
+put eb 0 1
+put eb 2 1
+ret ot_rsa_key view part nb 0 k eb
+end
+note Sign: o 0 .. k holds the block on entry and block^d mod n on true (ot_bn_modexp, private exponent).
+fn ot_rsv_sign o edit uchar 2048 id ulong to bool
+nb = new uchar 2048 0
+db = new uchar 2048 0
+k = ot_rsv_key nb id false
+m = ot_rsv_key db id true
+ret ot_bn_modexp view part nb 0 k view part db 0 m part o 0 k
+end
+fn ot_rsv_ck r edit ulong 4 ok bool id ulong to void
+if ok
+put r 0 add get r 0 1
+else
+put r 1 add get r 1 1
+ot_sy_put ot_rsv_tfailed
+ot_sy_put ot_rsv_tedge
+ot_sy_num id
+ot_sy_put ot_rsv_tnl
+end
+end
+note Test digest c: byte i = (7 i + c) mod 256 for i < 32, zero after.
+fn ot_rsv_dg dg edit uchar 64 c ulong to void
+for i ulong 64
+put dg i 0
+end
+for i ulong 32
+put dg i uchar and add mul 7 i c 255
+end
+end
+note DigestInfo for SHA-256 at em p (nonull: the form without NULL parameters); gives the end offset.
+fn ot_rsv_dinf em edit uchar 2048 p ulong nonull bool to ulong
+t = new uchar 32 0
+n = ulong 0
+if nonull
+n = ot_rsv_unhex ot_rsv_dinn part t 0 32
+m = ot_rsv_unhex ot_rsv_dinn2 part t n 2
+n = add n m
+else
+n = ot_rsv_unhex ot_rsv_di part t 0 32
+end
+for i ulong n
+put em add p i get t i
+end
+ret add p n
+end
+note PKCS#1 v1.5 style block from offset 0: 00 bt FF x ps 00 DigestInfo(SHA-256) digest, zeros after.
+fn ot_rsv_em em edit uchar 2048 dg view uchar 64 ps ulong bt uchar nonull bool to void
+for i ulong 2048
+put em i 0
+end
+put em 1 bt
+for i ulong ps
+put em add 2 i 255
+end
+p = ot_rsv_dinf em add ps 3 nonull
+for i ulong 32
+put em add p i get dg i
+end
+end
+note A block that must be refused, signed with key 1: PS length ps, block type bt, NULL parameters or not.
+fn ot_rsv_bad r edit ulong 4 ps ulong bt uchar nonull bool id ulong to void
+em = new uchar 2048 0
+dg = new uchar 64 0
+ot_rsv_dg dg 0
+ot_rsv_em em dg ps bt nonull
+ok = ot_rsv_sign em 1
+ot_rsv_ck r and ok not ot_rsa_pkcs1 view part em 0 256 0 dg id
+end
+fn ot_rsv_e2 r edit ulong 4 to void
+em = new uchar 2048 0
+ex = new uchar 2048 0
+dg = new uchar 64 0
+ot_rsv_ck r ot_rsv_load 1 1
+ot_rsv_dg dg 0
+ot_rsv_em em dg 202 1 false
+ot_rsv_ck r ot_rsv_sign em 1 2
+n = ot_rsv_unhex ot_rsv_s0 part ex 0 2048
+ot_rsv_ck r ot_sy_eq em ex 256 3
+ot_rsv_ck r ot_rsa_pkcs1 view part em 0 256 0 dg 4
+ot_rsv_ck r not ot_rsa_pkcs1 view part em 0 256 1 dg 5
+ot_rsv_ck r not ot_rsa_pkcs1 view part em 0 256 7 dg 6
+ot_rsv_ck r not ot_rsa_pkcs1 view part em 1 255 0 dg 7
+ot_rsv_ck r not ot_rsa_pkcs1 view part em 0 257 0 dg 8
+put dg 31 xor get dg 31 1
+ot_rsv_ck r not ot_rsa_pkcs1 view part em 0 256 0 dg 9
+ot_rsv_ck r not ot_rsa_pss view part em 0 256 0 dg 32 10
+end
+fn ot_rsv_e3 r edit ulong 4 to void
+ot_rsv_bad r 201 1 false 11
+ot_rsv_bad r 7 1 false 12
+ot_rsv_bad r 202 2 false 13
+ot_rsv_bad r 204 1 true 14
+ot_rsv_bad r 203 1 false 15
+ot_rsv_bad r 202 0 false 16
+end
+note Signature with a leading zero byte (digest c = 131): accepted at full length, refused stripped.
+fn ot_rsv_e4 r edit ulong 4 to void
+em = new uchar 2048 0
+ex = new uchar 2048 0
+dg = new uchar 64 0
+ot_rsv_dg dg 131
+ot_rsv_em em dg 202 1 false
+ok = ot_rsv_sign em 1
+n = ot_rsv_unhex ot_rsv_s131 part ex 0 2048
+ot_rsv_ck r and ok ot_sy_eq em ex 256 20
+ot_rsv_ck r eq get em 0 0 21
+ot_rsv_ck r ot_rsa_pkcs1 view part em 0 256 0 dg 22
+ot_rsv_ck r not ot_rsa_pkcs1 view part em 1 255 0 dg 23
+end
+note Signature values at and above n, 0 and 1, and a 257-byte form with a leading zero.
+fn ot_rsv_e5 r edit ulong 4 to void
+nb = new uchar 2048 0
+dg = new uchar 64 0
+ot_rsv_dg dg 0
+k = ot_rsv_key nb 1 false
+ot_rsv_ck r not ot_rsa_pkcs1 view part nb 0 256 0 dg 30
+put nb 255 add get nb 255 1
+ot_rsv_ck r not ot_rsa_pkcs1 view part nb 0 256 0 dg 31
+for i ulong 256
+put nb i 255
+end
+ot_rsv_ck r not ot_rsa_pkcs1 view part nb 0 256 0 dg 32
+for i ulong 256
+put nb i 0
+end
+ot_rsv_ck r not ot_rsa_pkcs1 view part nb 0 256 0 dg 33
+put nb 255 1
+ot_rsv_ck r not ot_rsa_pkcs1 view part nb 0 256 0 dg 34
+put nb 0 0
+n = ot_rsv_unhex ot_rsv_s0 part nb 1 256
+ot_rsv_ck r not ot_rsa_pkcs1 view part nb 0 257 0 dg 35
+ot_rsv_ck r ot_rsa_pkcs1 view part nb 1 256 0 dg 36
+end
+note Key loads: exponents, even modulus, leading zeros, minimum size, oversize, e not below n.
+fn ot_rsv_e6 r edit ulong 4 to void
+nb = new uchar 2049 0
+eb = new uchar 3 0
+ee = new uchar 256 0
+dg = new uchar 64 0
+n = ot_rsv_unhex ot_rsv_kn1 part nb 1 256
+put eb 0 1
+put eb 2 3
+ot_rsv_ck r ot_rsa_key view part nb 1 256 eb 40
+put eb 0 0
+put eb 2 1
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 eb 41
+put eb 2 2
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 eb 42
+put eb 2 0
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 eb 43
+put eb 2 3
+ot_rsv_ck r ot_rsa_key view part nb 1 256 eb 44
+ot_rsv_ck r ot_rsa_key view part nb 0 257 eb 45
+put eb 0 1
+put eb 2 0
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 eb 46
+put eb 2 1
+put nb 256 sub get nb 256 1
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 eb 47
+put nb 256 add get nb 256 1
+for i ulong 256
+put ee i get nb add i 1
+end
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 ee 48
+put ot_rsa_minbits 0 0
+ot_rsv_ck r ot_rsa_key view part nb 1 256 eb 49
+put ot_rsa_minbits 0 2049
+ot_rsv_ck r not ot_rsa_key view part nb 1 256 eb 50
+put ot_rsa_minbits 0 1024
+ot_rsv_ck r not ot_rsa_pkcs1 view part ee 0 256 0 dg 51
+put nb 0 1
+put nb 2048 1
+ot_rsv_ck r not ot_rsa_key nb eb 52
+end
+note PSS geometry of test key id: 0 k, 1 emLen, 2 DB length, 3 zero top bits of EM.
+fn ot_rsv_geo g edit ulong 4 id ulong to void
+k = add 255 id
+eb = add 2046 id
+el = shr add eb 7 3
+put g 0 k
+put g 1 el
+put g 2 sub el 33
+put g 3 sub mul el 8 eb
+end
+note EM from DB and H: maskedDB = DB xor MGF1(H), top bits cleared, H, 0xbc; zeros before EM.
+fn ot_rsv_psm em edit uchar 2048 db view uchar 2048 h view uchar 64 g view ulong 4 to void
+mk = new uchar 2048 0
+off = sub get g 0 get g 1
+dl = get g 2
+for i ulong 2048
+put em i 0
+end
+ot_rsa_mgf1 0 view part h 0 32 part mk 0 dl
+for i ulong dl
+put em add off i xor get db i get mk i
+end
+m = uchar shr ulong 255 get g 3
+put em off and get em off m
+for i ulong 32
+put em add add off dl i get h i
+end
+put em sub get g 0 1 188
+end
+note EMSA-PSS-ENCODE (RFC 8017 9.1.1): SHA-256, MGF1-SHA-256, salt byte i = (13 i + 5) mod 256, 32 bytes.
+fn ot_rsv_pse em edit uchar 2048 g view ulong 4 dg view uchar 64 to void
+mp = new uchar 72 0
+h = new uchar 64 0
+db = new uchar 2048 0
+for i ulong 32
+put mp add 8 i get dg i
+put mp add 40 i uchar and add mul 13 i 5 255
+end
+x = ot_hash 0 view part mp 0 72 h
+dl = get g 2
+put db sub dl 33 1
+for i ulong 32
+put db add sub dl 32 i get mp add 40 i
+end
+ot_rsv_psm em db h g
+end
+note Refusal variant how: 1 trailer 0xbd, 2 nonzero top bits (key 1) or nonzero byte before EM (key 2),
+note 3 a byte of H, 4 the 01 separator, 7 a PS byte; 5 and 6 are salt lengths 31 and 33.
+fn ot_rsv_mut em edit uchar 2048 g view ulong 4 how ulong to void
+off = sub get g 0 get g 1
+dl = get g 2
+if eq how 1
+put em sub get g 0 1 189
+end
+if eq how 2
+if eq off 0
+put em 0 or and get em 0 31 128
+else
+put em 0 1
+put em 1 and get em 1 63
+end
+end
+if eq how 3
+put em add off dl xor get em add off dl 1
+end
+if eq how 4
+put em add off sub dl 33 xor get em add off sub dl 33 1
+end
+if eq how 7
+put em add off 5 xor get em add off 5 1
+end
+end
+fn ot_rsv_ps r edit ulong 4 id ulong how ulong to void
+em = new uchar 2048 0
+dg = new uchar 64 0
+g = new ulong 4 0
+ot_rsv_dg dg 5
+ot_rsv_geo g id
+ok = ot_rsv_load id
+ot_rsv_pse em g dg
+ot_rsv_mut em g how
+ok = and ok ot_rsv_sign em id
+sl = ulong 32
+if eq how 5
+sl = ulong 31
+end
+if eq how 6
+sl = ulong 33
+end
+v = ot_rsa_pss view part em 0 get g 0 0 dg sl
+tid = add add 60 mul sub id 1 8 how
+if eq how 0
+ot_rsv_ck r and ok v tid
+else
+ot_rsv_ck r and ok not v tid
+end
+end
+note RSAPublicKey DER of key 1 with e = 65537 into o (ng: n without its 00 byte, so negative); gives length.
+fn ot_rsv_der o edit uchar 2048 ng bool to ulong
+for i ulong 2048
+put o i 0
+end
+put o 0 48
+put o 1 130
+put o 2 1
+put o 3 10
+put o 4 2
+put o 5 130
+put o 6 1
+put o 7 1
+p = ulong 9
+if ng
+put o 3 9
+put o 7 0
+p = ulong 8
+end
+n = ot_rsv_unhex ot_rsv_kn1 part o p 256
+q = add p 256
+put o q 2
+put o add q 1 3
+put o add q 2 1
+put o add q 3 0
+put o add q 4 1
+ret add q 5
+end
+fn ot_rsv_e7 r edit ulong 4 to void
+o = new uchar 2048 0
+ex = new uchar 2048 0
+dg = new uchar 64 0
+l = ot_rsv_der o false
+ot_rsv_ck r ot_rsa_parsekey view part o 0 l 80
+ot_rsv_dg dg 0
+n = ot_rsv_unhex ot_rsv_s0 part ex 0 2048
+ot_rsv_ck r ot_rsa_pkcs1 view part ex 0 256 0 dg 81
+ot_rsv_ck r not ot_rsa_parsekey view part o 0 add l 1 82
+ot_rsv_ck r not ot_rsa_parsekey view part o 0 sub l 1 83
+ot_rsv_ck r not ot_rsa_pkcs1 view part ex 0 256 0 dg 84
+m = ot_rsv_der o true
+ot_rsv_ck r not ot_rsa_parsekey view part o 0 m 85
+put o 1 131
+ot_rsv_ck r not ot_rsa_parsekey view part o 0 l 86
+end
+fn ot_rsv_edges r edit ulong 4 to void
+ot_rsv_e2 r
+ot_rsv_e3 r
+ot_rsv_e4 r
+ot_rsv_e5 r
+ot_rsv_e6 r
+ot_rsv_e7 r
+for id ulong 2
+for how ulong 8
+ot_rsv_ps r add id 1 how
+end
+end
+put ot_rsa_minbits 0 1024
+end
+note Parse one vector line into bb (key at 0, message at 4096, signature at 8192, digest at 12288) and ln:
+note 0 expected accept, 1 PKCS#1, 2 param, 3 key, 4 message, 5 digest and 6 signature lengths.
+fn ot_rsv_parse b view uchar * st edit ulong 10 bb edit uchar 12352 ln edit ulong 8 to bool
+for i ulong 8
+put ln i 0
+end
+n = ot_sy_tok b st
+if ot_sy_is b st ot_rsv_t0
+put ln 0 1
+end
+n = ot_sy_tok b st
+if ot_sy_is b st ot_rsv_tp
+put ln 1 1
+end
+put ln 2 ot_sy_ndec b st
+v = ot_sy_nhex b st part bb 0 4096
+if lt v 0
+ret false
+end
+put ln 3 ulong v
+v = ot_sy_nhex b st part bb 4096 4096
+if lt v 0
+ret false
+end
+put ln 4 ulong v
+v = ot_sy_nhex b st part bb 12288 64
+if lt v 0
+ret false
+end
+put ln 5 ulong v
+v = ot_sy_nhex b st part bb 8192 4096
+if lt v 0
+ret false
+end
+put ln 6 ulong v
+ret true
+end
+note Verify with the loaded key: 0 refused, 1 accepted, 2 unsupported (MGF1 hash other than the hash).
+fn ot_rsv_ver bb view uchar 12352 ln view ulong 8 h view uchar 64 to ulong
+pm = get ln 2
+alg = ot_sy_alg and pm 65535
+sl = get ln 6
+if eq get ln 1 1
+if ot_rsa_pkcs1 view part bb 8192 sl alg h
+ret 1
+end
+ret 0
+end
+if ne alg ot_sy_alg and shr pm 16 65535
+ret 2
+end
+if ot_rsa_pss view part bb 8192 sl alg h shr pm 32
+ret 1
+end
+ret 0
+end
+note One case: 0 refused, 1 accepted, 2 driver error (digest field differs from ot_hash of the message).
+fn ot_rsv_run bb view uchar 12352 ln view ulong 8 to ulong
+alg = ot_sy_alg and get ln 2 65535
+h = new uchar 64 0
+hl = ot_hash alg view part bb 4096 get ln 4 h
+if or eq hl 0 ne get ln 5 hl
+ret 2
+end
+if not ot_sy_eq h view part bb 12288 64 hl
+ret 2
+end
+if not ot_rsa_parsekey view part bb 0 get ln 3
+ret 0
+end
+ret ot_rsv_ver bb ln h
+end
+note Print FAILED and the line's last field (its id).
+fn ot_rsv_id b view uchar * st edit ulong 10 to void
+put st 5 get st 3
+p = ulong 0
+q = ulong 0
+while gt ot_sy_tok b st 0 bound 64
+p = get st 6
+q = get st 7
+end
+ot_sy_put ot_rsv_tfailed
+w = write 1 b p q
+ot_sy_put ot_rsv_tnl
+end
+fn ot_rsv_count r edit ulong 4 ok bool b view uchar * st edit ulong 10 to void
+if ok
+put r 0 add get r 0 1
+else
+put r 1 add get r 1 1
+ot_rsv_id b st
+end
+end
+note Next case line (not blank, not a # comment) into bb / ln; false at end of file.
+fn ot_rsv_next fd int b edit uchar * st edit ulong 10 bb edit uchar 12352 ln edit ulong 8 to ulong
+while ot_sy_line fd b st bound 9223372036854775807
+n = ot_sy_tok b st
+if gt n 0
+if ne get b get st 6 35
+put st 5 get st 3
+if ot_rsv_parse b st bb ln
+ret 1
+end
+ret 2
+end
+end
+end
+ret 0
+end
+fn ot_rsv_file fd int b edit uchar * r edit ulong 4 to void
+st = new ulong 10 0
+bb = new uchar 12352 0
+ln = new ulong 8 0
+while true bound 9223372036854775807
+c = ot_rsv_next fd b st bb ln
+if eq c 0
+break
+end
+ok = false
+if eq c 1
+ok = eq ot_rsv_run bb ln get ln 0
+end
+ot_rsv_count r ok b st
+end
+end
+note Argument i as a decimal number.
+fn ot_rsv_argn i ulong to ulong
+a = new uchar 32 0
+n = argread i a 0 32
+v = ulong 0
+j = long 0
+while lt j n bound 33
+c = get a j
+if or lt c 48 gt c 57
+ret v
+end
+v = add mul v 10 ulong sub c 48
+j = add j 1
+end
+ret v
+end
+note --bench FILE N: load the first valid case's key once, then verify it N times.
+fn ot_rsv_bench fd int b edit uchar * n ulong to int
+st = new ulong 10 0
+bb = new uchar 12352 0
+ln = new ulong 8 0
+h = new uchar 64 0
+while true bound 9223372036854775807
+c = ot_rsv_next fd b st bb ln
+if eq c 0
+ret 1
+end
+if and eq c 1 eq get ln 0 1
+break
+end
+end
+for i ulong 64
+put h i get bb add 12288 i
+end
+if not ot_rsa_parsekey view part bb 0 get ln 3
+ret 1
+end
+t0 = monons
+m = ulong 0
+for i ulong n
+if eq ot_rsv_ver bb ln h 1
+m = add m 1
+end
+end
+t1 = monons
+ot_sy_put ot_rsv_tbn
+ot_sy_num m
+ot_sy_put ot_rsv_tns
+ot_sy_num ulong sub t1 t0
+ot_sy_put ot_rsv_tnl
+if ne m n
+ret 1
+end
+ret 0
+end
+fn main to int
+b = new uchar 262144 0
+pth = new uchar 4096 0
+r = new ulong 4 0
+put ot_rsa_minbits 0 1024
+na = argcnt
+if ge na 4
+k = argread 1 pth 0 len pth
+if eq k 7
+if ot_sy_eq pth ot_rsv_tbench 7
+fd = ot_sy_open 2 pth
+if lt fd 0
+ret 2
+end
+ret ot_rsv_bench fd b ot_rsv_argn 3
+end
+end
+end
+ot_rsv_edges r
+i = ulong 1
+while lt i ulong na bound 4096
+fd = ot_sy_open i pth
+if lt fd 0
+put r 1 add get r 1 1
+ot_sy_put ot_rsv_targ
+ot_sy_num i
+ot_sy_put ot_rsv_tnl
+else
+ot_rsv_file fd b r
+cl = fclose fd
+end
+i = add i 1
+end
+ret ot_sy_done ot_rsv_area get r 0 get r 1
+end

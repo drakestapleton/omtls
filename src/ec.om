@@ -1,0 +1,642 @@
+note SPDX-License-Identifier: Apache-2.0
+note ec.om: ECDSA signature VERIFICATION on P-256 and P-384 (FIPS 186-4 6.4, SEC 1 4.1.4), prefix ot_ec_.
+note Public data only (certificates, CertificateVerify): variable time is acceptable; strictness is not optional.
+note Representation: a workspace w (ulong 1024) of 64 slots of 16 words; slot s holds a number as little-endian
+note 32-bit limbs in w[16s .. 16s+12). A modulus slot also keeps its limb count in word 15 and -m^-1 mod 2^32 in
+note word 14. Field and scalar arithmetic is Montgomery multiplication (CIOS) modulo p or n; inverses by Fermat.
+note Points are Jacobian (X, Y, Z) in three slots, Montgomery form mod p, infinity = Z zero; a = -3 doubling;
+note general addition that falls back to doubling for P == Q and gives infinity for P == -Q.
+note Curve constants (SEC 2 / FIPS 186-4 D.1.2):
+note wolfram (WolframLanguageEvaluator, 2026-11-11, TlsPk2 and OmegaTls): for each curve, with a = -3 and affine
+note double-and-add, p == 2^256-2^224+2^192+2^96-1 (resp. 2^384-2^128-2^96+2^32-1), PrimeQ[p], PrimeQ[n],
+note Gy^2 == Gx^3 - 3 Gx + b mod p, n*G == infinity, BitLength[p] == BitLength[n] == 256 (384), n < p < 2n,
+note -4a^3-27b^2 != 0 mod p: all True for both curves. p < 2n: x(R) mod n needs at most one subtraction.
+note Limb bound: one CIOS step adds t_j + a_j b_i + carry <= (2^32-1) + (2^32-1)^2 + (2^32-1) = 2^64 - 1.
+global ot_ec_v ulong 8
+global ot_ec_pub uchar 97
+text ot_ec_p256p "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff"
+text ot_ec_p256b "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b"
+text ot_ec_p256x "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
+text ot_ec_p256y "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+text ot_ec_p256n "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+text ot_ec_p384p "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff"
+text ot_ec_p384b "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"
+text ot_ec_p384x "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"
+text ot_ec_p384y "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"
+text ot_ec_p384n "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
+note slots
+const OT_EC_P ulong 0
+const OT_EC_N ulong 1
+const OT_EC_R2P ulong 2
+const OT_EC_R2N ulong 3
+const OT_EC_ONE ulong 4
+const OT_EC_PM2 ulong 5
+const OT_EC_NM2 ulong 6
+const OT_EC_B ulong 7
+const OT_EC_RP ulong 8
+const OT_EC_RN ulong 9
+const OT_EC_GX ulong 10
+const OT_EC_QX ulong 13
+const OT_EC_TX ulong 16
+const OT_EC_AX ulong 19
+const OT_EC_S1 ulong 22
+const OT_EC_S2 ulong 23
+const OT_EC_E ulong 24
+const OT_EC_W ulong 25
+const OT_EC_U1 ulong 26
+const OT_EC_U2 ulong 27
+const OT_EC_X ulong 28
+note 30..63: scratch for the point formulas
+
+note ======== limbs ========
+fn ot_ec_k w view ulong 1024 m ulong to ulong
+ret get w add mul m 16 15
+end
+fn ot_ec_zero w edit ulong 1024 s ulong to void
+for i ulong 16
+put w add mul s 16 i 0
+end
+end
+fn ot_ec_copy w edit ulong 1024 d ulong s ulong to void
+for i ulong 12
+put w add mul d 16 i get w add mul s 16 i
+end
+end
+fn ot_ec_iszero w view ulong 1024 s ulong to bool
+v = ulong 0
+for i ulong 12
+v = or v get w add mul s 16 i
+end
+ret eq v 0
+end
+fn ot_ec_eq w view ulong 1024 a ulong b ulong to bool
+for i ulong 12
+if ne get w add mul a 16 i get w add mul b 16 i
+ret false
+end
+end
+ret true
+end
+note a < modulus m (as integers, k limbs)
+fn ot_ec_lt w view ulong 1024 a ulong m ulong to bool
+k = ot_ec_k w m
+for j ulong k
+i = sub sub k 1 j
+x = get w add mul a 16 i
+y = get w add mul m 16 i
+if lt x y
+ret true
+end
+if gt x y
+ret false
+end
+end
+ret false
+end
+note big-endian bytes (at most 4k) into slot s; false if there are more bytes than the slot holds
+fn ot_ec_import w edit ulong 1024 s ulong b view uchar * to bool
+ot_ec_zero w s
+n = len b
+if gt n 48
+ret false
+end
+for i ulong n
+j = shr i 2
+sh = mul and i 3 8
+v = shl ulong get b sub sub n 1 i sh
+o = add mul s 16 j
+put w o or get w o v
+end
+ret true
+end
+fn ot_ec_export w view ulong 1024 s ulong o edit uchar * to void
+n = len o
+for i ulong n
+v = get w add mul s 16 shr i 2
+sh = mul and i 3 8
+by = uchar and shr v sh 255
+put o sub sub n 1 i by
+end
+end
+fn ot_ec_hexv c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+ret add 10 ulong sub c 97
+end
+note a constant from hex text into slot s
+fn ot_ec_hex w edit ulong 1024 s ulong t view uchar * to void
+b = new uchar 48 0
+n = div len t 2
+for i ulong n
+hi = ot_ec_hexv get t mul i 2
+lo = ot_ec_hexv get t add mul i 2 1
+put b i uchar add mul hi 16 lo
+end
+ok = ot_ec_import w s part b 0 n
+end
+
+note ======== modular arithmetic modulo the modulus slot m ========
+fn ot_ec_g w view ulong 1024 s ulong i ulong to ulong
+ret get w add mul s 16 i
+end
+fn ot_ec_s w edit ulong 1024 s ulong i ulong v ulong to void
+put w add mul s 16 i v
+end
+note a - m in place when a >= m or a has a carry word (c)
+fn ot_ec_cond w edit ulong 1024 a ulong m ulong c ulong to void
+if eq c 0
+if ot_ec_lt w a m
+ret
+end
+end
+k = ot_ec_k w m
+br = ulong 0
+for i ulong k
+x = sub ot_ec_g w a i ot_ec_g w m i
+x = sub x br
+ot_ec_s w a i and x 4294967295
+br = shr x 63
+end
+end
+fn ot_ec_add w edit ulong 1024 d ulong a ulong b ulong m ulong to void
+k = ot_ec_k w m
+c = ulong 0
+for i ulong k
+x = add ot_ec_g w a i ot_ec_g w b i
+x = add x c
+ot_ec_s w d i and x 4294967295
+c = shr x 32
+end
+ot_ec_cond w d m c
+end
+fn ot_ec_sub w edit ulong 1024 d ulong a ulong b ulong m ulong to void
+k = ot_ec_k w m
+br = ulong 0
+for i ulong k
+x = sub ot_ec_g w a i ot_ec_g w b i
+x = sub x br
+ot_ec_s w d i and x 4294967295
+br = shr x 63
+end
+if ne br 0
+ot_ec_addm w d m
+end
+end
+fn ot_ec_addm w edit ulong 1024 d ulong m ulong to void
+k = ot_ec_k w m
+c = ulong 0
+for i ulong k
+x = add ot_ec_g w d i ot_ec_g w m i
+x = add x c
+ot_ec_s w d i and x 4294967295
+c = shr x 32
+end
+end
+note t += a * bi over k limbs (t has k + 2 words)
+fn ot_ec_row1 t edit ulong 16 w view ulong 1024 a ulong bi ulong k ulong to void
+c = ulong 0
+for j ulong k
+x = mul ot_ec_g w a j bi
+x = add x get t j
+x = add x c
+put t j and x 4294967295
+c = shr x 32
+end
+x = add get t k c
+put t k and x 4294967295
+put t add k 1 add get t add k 1 shr x 32
+end
+note t = (t + q m) / 2^32 with q = t0 * (-m^-1) mod 2^32
+fn ot_ec_row2 t edit ulong 16 w view ulong 1024 m ulong k ulong to void
+q = and mul get t 0 ot_ec_g w m 14 4294967295
+x = add get t 0 mul q ot_ec_g w m 0
+c = shr x 32
+for j ulong sub k 1
+x = mul q ot_ec_g w m add j 1
+x = add x get t add j 1
+x = add x c
+put t j and x 4294967295
+c = shr x 32
+end
+x = add get t k c
+put t sub k 1 and x 4294967295
+put t k add get t add k 1 shr x 32
+put t add k 1 0
+end
+note d = a * b / R mod m (Montgomery, R = 2^(32k)); d may equal a or b
+fn ot_ec_mul w edit ulong 1024 d ulong a ulong b ulong m ulong to void
+t = new ulong 16 0
+k = ot_ec_k w m
+for i ulong k
+ot_ec_row1 t w a get w add mul b 16 i k
+ot_ec_row2 t w m k
+end
+for i ulong 12
+v = ulong 0
+if lt i k
+v = get t i
+end
+put w add mul d 16 i v
+end
+ot_ec_cond w d m get t k
+end
+note d = a ^ e (Montgomery form in and out; e an ordinary number in slot e, bits from the top)
+fn ot_ec_pow w edit ulong 1024 d ulong a ulong e ulong m ulong r ulong to void
+note r: slot holding R mod m (Montgomery one); uses slot 62 as the accumulator
+ot_ec_copy w 62 r
+k = ot_ec_k w m
+for j ulong mul k 32
+i = sub sub mul k 32 1 j
+ot_ec_mul w 62 62 62 m
+if ot_ec_bit w e i
+ot_ec_mul w 62 62 a m
+end
+end
+ot_ec_copy w d 62
+end
+
+note ======== curve setup ========
+note modulus slot m from hex: limbs, k, -m^-1 mod 2^32 (Newton: v = v (2 - m0 v), 5 steps double the bits each time)
+fn ot_ec_modulus w edit ulong 1024 m ulong t view uchar * k ulong to void
+ot_ec_hex w m t
+o = mul m 16
+put w add o 15 k
+m0 = get w o
+v = ulong 1
+for i ulong 5
+v = and mul v sub 2 mul m0 v 4294967295
+end
+put w add o 14 and neg v 4294967295
+end
+note slot d = 2^(32k e) mod m by doubling 1 (public, small): e = 1 gives R, e = 2 gives R^2
+fn ot_ec_rpow w edit ulong 1024 d ulong m ulong e ulong to void
+ot_ec_zero w d
+put w mul d 16 1
+k = ot_ec_k w m
+for i ulong mul mul k 32 e
+ot_ec_add w d d d m
+end
+end
+note slot d = m - 2
+fn ot_ec_m2 w edit ulong 1024 d ulong m ulong to void
+ot_ec_copy w d m
+o = mul d 16
+x = sub get w o 2
+put w o x
+note m is odd and > 2: no borrow beyond limb 0 for these moduli (low limb of p and n is >= 2)
+end
+fn ot_ec_setup w edit ulong 1024 curve ulong to bool
+for i ulong 1024
+put w i 0
+end
+if eq curve 1
+ot_ec_modulus w OT_EC_P ot_ec_p256p 8
+ot_ec_modulus w OT_EC_N ot_ec_p256n 8
+ot_ec_hex w OT_EC_B ot_ec_p256b
+ot_ec_hex w OT_EC_GX ot_ec_p256x
+ot_ec_hex w add OT_EC_GX 1 ot_ec_p256y
+else
+if ne curve 2
+ret false
+end
+ot_ec_modulus w OT_EC_P ot_ec_p384p 12
+ot_ec_modulus w OT_EC_N ot_ec_p384n 12
+ot_ec_hex w OT_EC_B ot_ec_p384b
+ot_ec_hex w OT_EC_GX ot_ec_p384x
+ot_ec_hex w add OT_EC_GX 1 ot_ec_p384y
+end
+ot_ec_rpow w OT_EC_RP OT_EC_P 1
+ot_ec_rpow w OT_EC_R2P OT_EC_P 2
+ot_ec_rpow w OT_EC_RN OT_EC_N 1
+ot_ec_rpow w OT_EC_R2N OT_EC_N 2
+ot_ec_zero w OT_EC_ONE
+put w mul OT_EC_ONE 16 1
+ot_ec_m2 w OT_EC_PM2 OT_EC_P
+ot_ec_m2 w OT_EC_NM2 OT_EC_N
+ot_ec_mul w OT_EC_B OT_EC_B OT_EC_R2P OT_EC_P
+ot_ec_tomont w OT_EC_GX
+ret true
+end
+note the affine point at slots (s, s+1) into Montgomery Jacobian form (s, s+1, s+2), Z = 1
+fn ot_ec_tomont w edit ulong 1024 s ulong to void
+ot_ec_mul w s s OT_EC_R2P OT_EC_P
+ot_ec_mul w add s 1 add s 1 OT_EC_R2P OT_EC_P
+ot_ec_copy w add s 2 OT_EC_RP
+end
+note y^2 == x^3 - 3x + b for the affine Montgomery point (s, s+1)
+fn ot_ec_oncurve w edit ulong 1024 s ulong to bool
+ot_ec_mul w 30 add s 1 add s 1 OT_EC_P
+ot_ec_mul w 31 s s OT_EC_P
+ot_ec_mul w 31 31 s OT_EC_P
+ot_ec_sub w 31 31 s OT_EC_P
+ot_ec_sub w 31 31 s OT_EC_P
+ot_ec_sub w 31 31 s OT_EC_P
+ot_ec_add w 31 31 OT_EC_B OT_EC_P
+ret ot_ec_eq w 30 31
+end
+
+note ======== points (Jacobian, a = -3) ========
+note d = 2 s (d may be s). Formulas: delta = Z^2, gamma = Y^2, beta = X gamma, alpha = 3 (X - delta)(X + delta),
+note X3 = alpha^2 - 8 beta, Z3 = (Y + Z)^2 - gamma - delta, Y3 = alpha (4 beta - X3) - 8 gamma^2
+fn ot_ec_dbl w edit ulong 1024 d ulong s ulong to void
+p = OT_EC_P
+if ot_ec_iszero w add s 2
+ot_ec_pcopy w d s
+ret
+end
+ot_ec_mul w 40 add s 2 add s 2 p
+ot_ec_mul w 41 add s 1 add s 1 p
+ot_ec_mul w 42 s 41 p
+ot_ec_sub w 43 s 40 p
+ot_ec_add w 44 s 40 p
+ot_ec_mul w 43 43 44 p
+ot_ec_add w 44 43 43 p
+ot_ec_add w 43 44 43 p
+ot_ec_add w 45 add s 1 add s 2 p
+ot_ec_mul w 45 45 45 p
+ot_ec_sub w 45 45 41 p
+ot_ec_sub w add d 2 45 40 p
+ot_ec_add w 46 42 42 p
+ot_ec_add w 46 46 46 p
+ot_ec_add w 47 46 46 p
+ot_ec_mul w 48 43 43 p
+ot_ec_sub w d 48 47 p
+ot_ec_sub w 46 46 d p
+ot_ec_mul w 46 43 46 p
+ot_ec_mul w 41 41 41 p
+ot_ec_add w 41 41 41 p
+ot_ec_add w 41 41 41 p
+ot_ec_add w 41 41 41 p
+ot_ec_sub w add d 1 46 41 p
+end
+fn ot_ec_pcopy w edit ulong 1024 d ulong s ulong to void
+if ne d s
+ot_ec_copy w d s
+ot_ec_copy w add d 1 add s 1
+ot_ec_copy w add d 2 add s 2
+end
+end
+note d = a + b (d may be a). U1 = X1 Z2^2, U2 = X2 Z1^2, S1 = Y1 Z2^3, S2 = Y2 Z1^3, H = U2 - U1, R = S2 - S1;
+note H = 0: R = 0 -> doubling, else infinity. X3 = R^2 - H^3 - 2 U1 H^2, Y3 = R (U1 H^2 - X3) - S1 H^3, Z3 = H Z1 Z2
+fn ot_ec_padd w edit ulong 1024 d ulong a ulong b ulong to void
+p = OT_EC_P
+if ot_ec_iszero w add a 2
+ot_ec_pcopy w d b
+ret
+end
+if ot_ec_iszero w add b 2
+ot_ec_pcopy w d a
+ret
+end
+ot_ec_mul w 50 add b 2 add b 2 p
+ot_ec_mul w 51 add a 2 add a 2 p
+ot_ec_mul w 52 a 50 p
+ot_ec_mul w 53 b 51 p
+ot_ec_mul w 54 add a 1 add b 2 p
+ot_ec_mul w 54 54 50 p
+ot_ec_mul w 55 add b 1 add a 2 p
+ot_ec_mul w 55 55 51 p
+ot_ec_sub w 56 53 52 p
+ot_ec_sub w 57 55 54 p
+if ot_ec_iszero w 56
+if ot_ec_iszero w 57
+ot_ec_dbl w d a
+ret
+end
+ot_ec_zero w add d 2
+ret
+end
+ot_ec_padd2 w d a b
+end
+fn ot_ec_padd2 w edit ulong 1024 d ulong a ulong b ulong to void
+p = OT_EC_P
+ot_ec_mul w 58 56 56 p
+ot_ec_mul w 59 58 56 p
+ot_ec_mul w 52 52 58 p
+ot_ec_mul w 60 add a 2 add b 2 p
+ot_ec_mul w add d 2 60 56 p
+ot_ec_mul w 61 57 57 p
+ot_ec_sub w 61 61 59 p
+ot_ec_sub w 61 61 52 p
+ot_ec_sub w d 61 52 p
+ot_ec_sub w 52 52 d p
+ot_ec_mul w 52 57 52 p
+ot_ec_mul w 54 54 59 p
+ot_ec_sub w add d 1 52 54 p
+end
+
+note ======== the API ========
+note load the public key: uncompressed SEC 1 point 04 || X || Y for the curve (1 P-256, 2 P-384); coordinates < p,
+note on the curve (which also excludes infinity, which has no affine form here)
+fn ot_ec_key curve ulong pub view uchar * to bool
+put ot_ec_v 0 0
+w = new ulong 1024 0
+if not ot_ec_setup w curve
+ret false
+end
+c = ulong 32
+if eq curve 2
+c = 48
+end
+if or ne len pub add mul c 2 1 ne get pub 0 4
+ret false
+end
+if not ot_ec_import w OT_EC_QX part pub 1 c
+ret false
+end
+if not ot_ec_import w add OT_EC_QX 1 part pub add 1 c c
+ret false
+end
+if or not ot_ec_lt w OT_EC_QX OT_EC_P not ot_ec_lt w add OT_EC_QX 1 OT_EC_P
+ret false
+end
+ot_ec_tomont w OT_EC_QX
+if not ot_ec_oncurve w OT_EC_QX
+ret false
+end
+for i ulong len pub
+put ot_ec_pub i get pub i
+end
+put ot_ec_v 0 curve
+ret true
+end
+note strict DER ECDSA-Sig-Value: SEQUENCE { INTEGER r, INTEGER s }, short-form lengths only (the largest legal
+note value for these curves is below 128 bytes), minimal positive integers, nothing after the SEQUENCE
+fn ot_ec_verify alg ulong digest view uchar 64 sig view uchar * to bool
+n = len sig
+if lt n 8
+ret false
+end
+if or ne get sig 0 48 ne add 2 ulong get sig 1 n
+ret false
+end
+rs = new ulong 4 0
+if not ot_ec_derint sig 2 rs 0
+ret false
+end
+if not ot_ec_derint sig get rs 1 rs 2
+ret false
+end
+if ne get rs 3 n
+ret false
+end
+raw = new uchar 96 0
+c = ulong 32
+if eq get ot_ec_v 0 2
+c = 48
+end
+if not ot_ec_place sig get rs 0 sub get rs 1 get rs 0 raw c
+ret false
+end
+if not ot_ec_place sig get rs 2 sub get rs 3 get rs 2 raw add shl c 8 c
+ret false
+end
+ret ot_ec_verraw alg digest part raw 0 mul c 2
+end
+note one INTEGER at sig[p]: rs[at] = content start, rs[at+1] = position after it; false when not strict DER
+fn ot_ec_derint sig view uchar * p ulong rs edit ulong 4 o ulong to bool
+n = len sig
+if gt add p 2 n
+ret false
+end
+if ne get sig p 2
+ret false
+end
+l = ulong get sig add p 1
+if or eq l 0 ge l 128
+ret false
+end
+s = add p 2
+if gt add s l n
+ret false
+end
+if ne and get sig s 128 0
+ret false
+end
+if gt l 1
+if and eq get sig s 0 eq and get sig add s 1 128 0
+ret false
+end
+end
+put rs o s
+put rs add o 1 add s l
+ret true
+end
+note copy the integer content sig[s, s+l) right-aligned into raw[o, o+c), dropping one leading zero;
+note oc = 256 o + c (the parameter-slot limit)
+fn ot_ec_place sig view uchar * s ulong l ulong raw edit uchar 96 oc ulong to bool
+c = and oc 255
+a = s
+m = l
+if and gt m 1 eq get sig a 0
+a = add a 1
+m = sub m 1
+end
+if gt m c
+ret false
+end
+q = add shr oc 8 sub c m
+for i ulong m
+put raw add q i get sig add a i
+end
+ret true
+end
+note verify r || s (each the curve's byte length) against the loaded key
+fn ot_ec_verraw alg ulong digest view uchar 64 rs view uchar * to bool
+curve = get ot_ec_v 0
+if eq curve 0
+ret false
+end
+c = ulong 32
+if eq curve 2
+c = 48
+end
+if ne len rs mul c 2
+ret false
+end
+hl = ulong 0
+if eq alg 0
+hl = 32
+end
+if eq alg 1
+hl = 48
+end
+if eq alg 2
+hl = 64
+end
+if eq hl 0
+ret false
+end
+w = new ulong 1024 0
+ok = ot_ec_setup w curve
+if not ot_ec_loadq w c
+ret false
+end
+ok = ot_ec_import w OT_EC_S1 part rs 0 c
+ok = ot_ec_import w OT_EC_S2 part rs c c
+if or ot_ec_iszero w OT_EC_S1 ot_ec_iszero w OT_EC_S2
+ret false
+end
+if or not ot_ec_lt w OT_EC_S1 OT_EC_N not ot_ec_lt w OT_EC_S2 OT_EC_N
+ret false
+end
+note e: the leftmost min(hash bits, order bits) bits of the digest; order bits are 8c here
+m = hl
+if gt m c
+m = c
+end
+ok = ot_ec_import w OT_EC_E part digest 0 m
+ot_ec_cond w OT_EC_E OT_EC_N 0
+ret ot_ec_check w
+end
+fn ot_ec_loadq w edit ulong 1024 c ulong to bool
+q = new uchar 97 0
+for i ulong add mul c 2 1
+put q i get ot_ec_pub i
+end
+ok = ot_ec_import w OT_EC_QX part q 1 c
+ok = ot_ec_import w add OT_EC_QX 1 part q add 1 c c
+ot_ec_tomont w OT_EC_QX
+ret true
+end
+note w = s^-1, u1 = e w, u2 = r w (mod n); R = u1 G + u2 Q; accept iff R is finite and x(R) mod n == r
+fn ot_ec_check w edit ulong 1024 to bool
+n = OT_EC_N
+ot_ec_mul w OT_EC_W OT_EC_S2 OT_EC_R2N n
+ot_ec_pow w OT_EC_W OT_EC_W OT_EC_NM2 n OT_EC_RN
+ot_ec_mul w OT_EC_U1 OT_EC_E OT_EC_W n
+ot_ec_mul w OT_EC_U2 OT_EC_S1 OT_EC_W n
+ot_ec_padd w OT_EC_TX OT_EC_GX OT_EC_QX
+ot_ec_zero w add OT_EC_AX 2
+k = ot_ec_k w n
+for j ulong mul k 32
+i = sub sub mul k 32 1 j
+ot_ec_dbl w OT_EC_AX OT_EC_AX
+b1 = ot_ec_bit w OT_EC_U1 i
+b2 = ot_ec_bit w OT_EC_U2 i
+if and b1 b2
+ot_ec_padd w OT_EC_AX OT_EC_AX OT_EC_TX
+else
+if b1
+ot_ec_padd w OT_EC_AX OT_EC_AX OT_EC_GX
+end
+if b2
+ot_ec_padd w OT_EC_AX OT_EC_AX OT_EC_QX
+end
+end
+end
+if ot_ec_iszero w add OT_EC_AX 2
+ret false
+end
+p = OT_EC_P
+ot_ec_pow w OT_EC_X add OT_EC_AX 2 OT_EC_PM2 p OT_EC_RP
+ot_ec_mul w OT_EC_X OT_EC_X OT_EC_X p
+ot_ec_mul w OT_EC_X OT_EC_X OT_EC_AX p
+ot_ec_mul w OT_EC_X OT_EC_X OT_EC_ONE p
+ot_ec_cond w OT_EC_X n 0
+ret ot_ec_eq w OT_EC_X OT_EC_S1
+end
+fn ot_ec_bit w view ulong 1024 s ulong i ulong to bool
+ret eq and shr get w add mul s 16 shr i 5 and i 31 1 1
+end

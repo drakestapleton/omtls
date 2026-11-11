@@ -1,0 +1,338 @@
+note SPDX-License-Identifier: Apache-2.0
+note x5io.om: test-driver helpers shared by tests/drv/{tm,der,x509}.om (not part of the library).
+note Output to stdout, a whole vector file in memory, one line at a time split into tokens on
+note spaces and tabs, decimal and hex tokens, and the CONTRACT summary line.
+note Lines that are empty or start with "#" are skipped. A path token is relative to the
+note directory of the vector file that names it.
+global ot_x5_ziob uchar 32
+global ot_x5_zib uchar 8388608
+note ot_x5_zik: token k starts at 2k and has length 2k+1 (k < 32); 64 count; 65 file length;
+note 66 read position; 67 directory prefix length; 68 passes; 69 failures; 70 line number
+global ot_x5_zik ulong 72
+global ot_x5_zip uchar 4096
+note ot_x5_zpf: the directory prefix of the vector file being read
+global ot_x5_zpf uchar 4096
+text ot_x5_zsF "FAIL "
+text ot_x5_zsP "PASS "
+text ot_x5_zsL " line "
+text ot_x5_zsS " "
+text ot_x5_zsC ": "
+text ot_x5_zsN "\n"
+text ot_x5_zsc " cases="
+text ot_x5_zsp " pass="
+text ot_x5_zsf " fail="
+text ot_x5_zsm "-"
+
+note ot_x5_ziw: all of t to stdout; exit 90 when stdout fails
+fn ot_x5_ziw t view uchar * to void
+p = ulong 0
+while lt p len t bound 1000000
+k = write 1 t p sub len t p
+if le k 0
+exit 90
+end
+p = add p ulong k
+end
+end
+
+fn ot_x5_ziwb o ulong n ulong to void
+p = o
+e = add o n
+while lt p e bound 1000000
+k = write 1 ot_x5_zib p sub e p
+if le k 0
+exit 90
+end
+p = add p ulong k
+end
+end
+
+note ot_x5_ziu: v in decimal, no newline
+fn ot_x5_ziu v ulong to void
+i = ulong 31
+n = v
+while true bound 21
+i = sub i 1
+put ot_x5_ziob i uchar add rem n 10 48
+n = div n 10
+if eq n 0
+break
+end
+end
+p = i
+while lt p 31 bound 32
+k = write 1 ot_x5_ziob p sub 31 p
+if le k 0
+exit 90
+end
+p = add p ulong k
+end
+end
+
+note ot_x5_zil: v in decimal with a sign, no newline
+fn ot_x5_zil v long to void
+if lt v 0
+ot_x5_ziw ot_x5_zsm
+ot_x5_ziu add ulong neg add v 1 1
+ret
+end
+ot_x5_ziu ulong v
+end
+
+fn ot_x5_ztk k ulong to ulong
+ret get ot_x5_zik mul k 2
+end
+fn ot_x5_ztl k ulong to ulong
+ret get ot_x5_zik add mul k 2 1
+end
+fn ot_x5_ztn to ulong
+ret get ot_x5_zik 64
+end
+
+note ot_x5_zitw: token k to stdout
+fn ot_x5_zitw k ulong to void
+ot_x5_ziwb ot_x5_ztk k ot_x5_ztl k
+end
+
+note ot_x5_ziread: read the file named by argument a into ot_x5_zib; false when it cannot
+fn ot_x5_ziread a ulong to bool
+k = argread a ot_x5_zip 0 4000
+if lt k 0
+ret false
+end
+n = ulong k
+put ot_x5_zik 67 0
+for i ulong n bound 16777216
+if eq get ot_x5_zip i 47
+put ot_x5_zik 67 add i 1
+end
+end
+for i ulong get ot_x5_zik 67 bound 16777216
+put ot_x5_zpf i get ot_x5_zip i
+end
+fd = fopen ot_x5_zip 0 n 0 0
+if lt fd 0
+ret false
+end
+t = ulong 0
+while true bound 1000000
+r = read int fd ot_x5_zib t sub len ot_x5_zib t
+if lt r 0
+c = fclose int fd
+ret false
+end
+if eq r 0
+break
+end
+t = add t ulong r
+if eq t len ot_x5_zib
+c = fclose int fd
+ret false
+end
+end
+c = fclose int fd
+put ot_x5_zik 65 t
+put ot_x5_zik 66 0
+put ot_x5_zik 70 0
+ret true
+end
+
+note ot_x5_zipath: the directory prefix of the vector file, then token k, in ot_x5_zip; the length
+fn ot_x5_zipath k ulong to ulong
+d = get ot_x5_zik 67
+n = ot_x5_ztl k
+if gt add d n 4000
+ret 0
+end
+for i ulong d bound 16777216
+put ot_x5_zip i get ot_x5_zpf i
+end
+o = ot_x5_ztk k
+for i ulong n bound 16777216
+put ot_x5_zip add d i get ot_x5_zib add o i
+end
+ret add d n
+end
+
+note ot_x5_ziline: the next line that is not empty and not a "#" comment, split into tokens
+fn ot_x5_ziline to bool
+e = get ot_x5_zik 65
+while lt get ot_x5_zik 66 e bound 16777216
+p = get ot_x5_zik 66
+q = p
+while lt q e bound 16777216
+if eq get ot_x5_zib q 10
+break
+end
+q = add q 1
+end
+put ot_x5_zik 66 add q 1
+put ot_x5_zik 70 add get ot_x5_zik 70 1
+ot_x5_zisplit p q
+if gt ot_x5_ztn 0
+if ne get ot_x5_zib ot_x5_ztk 0 35
+ret true
+end
+end
+end
+ret false
+end
+
+fn ot_x5_zisp c uchar to bool
+ret or or eq c 32 eq c 9 eq c 13
+end
+
+fn ot_x5_zisplit p ulong q ulong to void
+n = ulong 0
+i = p
+while lt i q bound 16777216
+if ot_x5_zisp get ot_x5_zib i
+i = add i 1
+else
+s = i
+while lt i q bound 16777216
+if ot_x5_zisp get ot_x5_zib i
+break
+end
+i = add i 1
+end
+if lt n 32
+put ot_x5_zik mul n 2 s
+put ot_x5_zik add mul n 2 1 sub i s
+n = add n 1
+end
+end
+end
+put ot_x5_zik 64 n
+end
+
+note ot_x5_zteq: token k is exactly t
+fn ot_x5_zteq k ulong t view uchar * to bool
+if ge k ot_x5_ztn
+ret false
+end
+if ne ot_x5_ztl k len t
+ret false
+end
+o = ot_x5_ztk k
+for i ulong len t bound 16777216
+if ne get ot_x5_zib add o i get t i
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_ztdec: token k as a signed decimal; 0 with ot_x5_zik 71 set to 1 when it is not one
+fn ot_x5_ztdec k ulong to long
+put ot_x5_zik 71 1
+if ge k ot_x5_ztn
+ret 0
+end
+o = ot_x5_ztk k
+n = ot_x5_ztl k
+ng = false
+if gt n 0
+if eq get ot_x5_zib o 45
+ng = true
+o = add o 1
+n = sub n 1
+end
+end
+if or eq n 0 gt n 18
+ret 0
+end
+v = long 0
+for i ulong n bound 16777216
+c = get ot_x5_zib add o i
+if or lt c 48 gt c 57
+ret 0
+end
+v = add mul v 10 long sub c 48
+end
+put ot_x5_zik 71 0
+if ng
+ret neg v
+end
+ret v
+end
+
+fn ot_x5_zhx c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+if and ge c 97 le c 102
+ret ulong add sub c 97 10
+end
+if and ge c 65 le c 70
+ret ulong add sub c 65 10
+end
+ret 255
+end
+
+note ot_x5_zthex: token k as hex bytes into ot_der_m at offset o; the byte count or -1. "-" is empty.
+fn ot_x5_zthex k ulong o ulong to long
+if ge k ot_x5_ztn
+ret -1
+end
+s = ot_x5_ztk k
+n = ot_x5_ztl k
+if and eq n 1 eq get ot_x5_zib s 45
+ret 0
+end
+if ne rem n 2 0
+ret -1
+end
+m = div n 2
+for i ulong m bound 16777216
+a = ot_x5_zhx get ot_x5_zib add s mul i 2
+b = ot_x5_zhx get ot_x5_zib add s add mul i 2 1
+if or gt a 15 gt b 15
+ret -1
+end
+put ot_der_m add o i uchar or shl a 4 b
+end
+ret long m
+end
+
+note ot_x5_zifail: one FAILED case line: "FAIL <area> line <n> <name>: <why>"
+fn ot_x5_zifail area view uchar * why view uchar * to void
+put ot_x5_zik 69 add get ot_x5_zik 69 1
+ot_x5_ziw ot_x5_zsF
+ot_x5_ziw area
+ot_x5_ziw ot_x5_zsL
+ot_x5_ziu get ot_x5_zik 70
+ot_x5_ziw ot_x5_zsS
+if gt ot_x5_ztn 1
+ot_x5_zitw 1
+end
+ot_x5_ziw ot_x5_zsC
+ot_x5_ziw why
+ot_x5_ziw ot_x5_zsN
+end
+
+fn ot_x5_zipass to void
+put ot_x5_zik 68 add get ot_x5_zik 68 1
+end
+
+note ot_x5_ziend: the CONTRACT summary line; the exit status
+fn ot_x5_ziend area view uchar * to int
+p = get ot_x5_zik 68
+f = get ot_x5_zik 69
+if and eq f 0 gt p 0
+ot_x5_ziw ot_x5_zsP
+ot_x5_ziw area
+ot_x5_ziw ot_x5_zsc
+ot_x5_ziu p
+ot_x5_ziw ot_x5_zsN
+ret 0
+end
+ot_x5_ziw ot_x5_zsF
+ot_x5_ziw area
+ot_x5_ziw ot_x5_zsp
+ot_x5_ziu p
+ot_x5_ziw ot_x5_zsf
+ot_x5_ziu f
+ot_x5_ziw ot_x5_zsN
+ret 1
+end

@@ -1,0 +1,81 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/tm.om: ot_tm_ cases. Arguments: vector files. Line forms:
+note   T <name> <seconds|BAD> <hex of the whole time TLV>   ot_tm_der over exactly those bytes
+note   C <name> <seconds> <y> <mo> <d> <h> <mi> <s>          ot_tm_civil
+text ot_x5_zar "tm"
+text ot_x5_zwT "T"
+text ot_x5_zwC "C"
+text ot_x5_zwB "BAD"
+text ot_x5_zm1 "wrong value"
+text ot_x5_zm2 "accepted, expected BAD"
+text ot_x5_zm3 "refused, expected a value"
+text ot_x5_zm4 "malformed vector line"
+text ot_x5_zm5 "cannot read vector file"
+
+fn ot_x5_ztmT to void
+n = ot_x5_zthex 3 0
+if lt n 0
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+v = ot_tm_der 0 ulong n
+if eq v ot_tm_bad
+if ot_x5_zteq 2 ot_x5_zwB
+ot_x5_zipass
+ret
+end
+ot_x5_zifail ot_x5_zar ot_x5_zm3
+ret
+end
+if ot_x5_zteq 2 ot_x5_zwB
+ot_x5_zifail ot_x5_zar ot_x5_zm2
+ret
+end
+if ne v ot_x5_ztdec 2
+ot_x5_zifail ot_x5_zar ot_x5_zm1
+ret
+end
+ot_x5_zipass
+end
+
+fn ot_x5_ztmC to void
+if ne ot_x5_ztn 9
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+y = ot_x5_ztdec 3
+mo = ot_x5_ztdec 4
+d = ot_x5_ztdec 5
+h = ot_x5_ztdec 6
+mi = ot_x5_ztdec 7
+s = ot_x5_ztdec 8
+v = ot_tm_civil y mo d h mi s
+if ne v ot_x5_ztdec 2
+ot_x5_zifail ot_x5_zar ot_x5_zm1
+ret
+end
+ot_x5_zipass
+end
+
+fn main to int
+a = ulong 1
+while lt long a argcnt bound 64
+if eq ot_x5_ziread a false
+ot_x5_zifail ot_x5_zar ot_x5_zm5
+else
+while ot_x5_ziline bound 1000000
+if ot_x5_zteq 0 ot_x5_zwT
+ot_x5_ztmT
+else
+if ot_x5_zteq 0 ot_x5_zwC
+ot_x5_ztmC
+else
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+end
+end
+end
+end
+a = add a 1
+end
+ret ot_x5_ziend ot_x5_zar
+end

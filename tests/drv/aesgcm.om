@@ -1,0 +1,332 @@
+note omtls test driver aesgcm: AES-128/256 (FIPS 197 C.1/C.3 block vectors and an S-box check of all 256 inputs
+note against a direct GF(2^8) reference), AES-GCM through ot_ae_seal / ot_ae_open (alg 1, 2) on the NIST CAVP
+note gcmEncryptExtIV / gcmDecrypt files (the subset with 96-bit IV, 128-bit tag, 128/256-bit keys; other groups
+note are skipped and not counted) and Wycheproof "W TCID V|I KEY IV AAD MSG CT TAG" (cases with a 12-byte IV and
+note a 16- or 32-byte key; other IV and key sizes are skipped and not counted). Usage: aesgcm FILE...
+note A line "S" in any file (tests/vectors/aesgcm/sbox-check.txt) runs the S-box check as one case.
+text ot_syg_area "aesgcm"
+text ot_syg_b "B"
+text ot_syg_w "W"
+text ot_syg_s "S"
+text ot_syg_cnt "Count"
+text ot_syg_key "Key"
+text ot_syg_iv "IV"
+text ot_syg_pt "PT"
+text ot_syg_aad "AAD"
+text ot_syg_ct "CT"
+text ot_syg_tag "Tag"
+text ot_syg_fail "FAIL"
+text ot_syg_kl "[Keylen"
+text ot_syg_ivl "[IVlen"
+text ot_syg_tl "[Taglen"
+note Reference S-box (public, slow, test only): inverse by search, then the FIPS 197 5.1.1 affine map.
+fn ot_syg_gm a ulong b ulong to ulong
+r = ulong 0
+x = a
+y = b
+for i ulong 8
+if ne and y 1 0
+r = xor r x
+end
+x = shl x 1
+if ne and x 256 0
+x = xor x 283
+end
+y = shr y 1
+end
+ret r
+end
+fn ot_syg_ref v ulong to ulong
+inv = ulong 0
+for c ulong 256
+if eq ot_syg_gm v c 1
+inv = c
+end
+end
+r = ulong 99
+for k ulong 8
+bit = xor shr inv k shr inv and add k 4 7
+bit = xor bit shr inv and add k 5 7
+bit = xor bit shr inv and add k 6 7
+bit = and xor bit shr inv and add k 7 7 1
+r = xor r shl bit k
+end
+ret r
+end
+fn ot_syg_sbox to bool
+s = new ulong 64 0
+w = new ulong 64 0
+ok = true
+for q ulong 4
+for i ulong 64
+put s i add mul q 64 i
+end
+ot_aes_sb s w
+for i ulong 64
+if ne get s i ot_syg_ref add mul q 64 i
+ok = false
+end
+end
+end
+ret ok
+end
+note B KEY PT CT (AES-192 records are skipped: st 9 = 1 means not counted).
+fn ot_syg_blk b view uchar * st edit ulong 10 to bool
+k = new uchar 32 0
+p = new uchar 16 0
+c = new uchar 16 0
+o = new uchar 16 0
+kl = ot_sy_nhex b st k
+pl = ot_sy_nhex b st p
+cl = ot_sy_nhex b st c
+if eq kl 24
+put st 9 1
+ret true
+end
+if or ne pl 16 ne cl 16
+ret false
+end
+if eq kl 16
+ot_aes_enc1 false k p o
+else
+if ne kl 32
+ret false
+end
+ot_aes_enc1 true k p o
+end
+ret ot_sy_eq o c 16
+end
+note The tail of a (from 49152) holds the record's key (64 bytes), IV (1024) and tag (64); aad stays below 49152.
+note kn = key || IV (AES-128 keys use bytes 0..15).
+fn ot_syg_kn a view uchar 65536 kn edit uchar 44 to void
+for i ulong 32
+put kn i get a add 49152 i
+end
+for i ulong 12
+put kn add 32 i get a add 49216 i
+end
+end
+note W TCID V|I KEY IV AAD MSG CT TAG. g: 0 key, 1 iv, 2 aad, 3 msg, 4 ct, 5 tag lengths, 6 valid.
+fn ot_syg_wy b view uchar * st edit ulong 10 a edit uchar 65536 p edit uchar 65536 c edit uchar 65536 to bool
+g = new long 8 0
+n = ot_sy_tok b st
+n = ot_sy_tok b st
+put g 6 0
+if eq get b get st 6 86
+put g 6 1
+end
+put g 0 ot_sy_nhex b st part a 49152 64
+put g 1 ot_sy_nhex b st part a 49216 1024
+put g 2 ot_sy_nhex b st part a 0 49152
+put g 3 ot_sy_nhex b st p
+put g 4 ot_sy_nhex b st part c 0 65520
+if lt get g 4 0
+ret false
+end
+cl = ulong get g 4
+put g 5 ot_sy_nhex b st part c cl 16
+put g 7 get g 6
+sk = and ne get g 0 16 ne get g 0 32
+if or sk ne get g 1 12
+put st 9 1
+ret true
+end
+ret ot_syg_go a p c g
+end
+note Seal/open one AES-GCM case: g as above; g 7 1 adds the derived negative checks.
+fn ot_syg_go a edit uchar 65536 p view uchar 65536 c view uchar 65536 g view long 8 to bool
+kn = new uchar 44 0
+f = new ulong 8 0
+bad = or lt get g 2 0 lt get g 3 0
+bad = or bad or lt get g 4 0 ne get g 5 16
+if bad
+ret false
+end
+ot_syg_kn a kn
+put f 0 ulong get g 2
+put f 1 ulong get g 3
+put f 2 add ulong get g 4 16
+put f 3 ulong get g 6
+put f 4 ulong get g 7
+alg = ulong 1
+if eq get g 0 32
+alg = 2
+end
+ret ot_sye_run alg kn a p c f
+end
+note CAVP state, kept as 8-byte little-endian values in a from 51200 (test metadata only): 0 Keylen, 1 IVlen,
+note 2 Taglen (bits), 3 PT seen, 4 Tag seen, 5 key, 6 iv, 7 pt, 8 aad, 9 ct, 10 tag byte lengths, 11 FAIL record.
+fn ot_syg_cg a view uchar 65536 i ulong to long
+v = ulong 0
+o = add 51200 mul i 8
+for j ulong 8
+x = ulong get a add o j
+v = or v shl x mul j 8
+end
+ret bitcast long v
+end
+fn ot_syg_cp a edit uchar 65536 i ulong v long to void
+u = bitcast ulong v
+o = add 51200 mul i 8
+for j ulong 8
+x = and shr u mul j 8 255
+put a add o j uchar x
+end
+end
+note The value after "NAME =" as hex into o; an empty value is 0 bytes.
+fn ot_syg_val b view uchar * st edit ulong 10 o edit uchar * to long
+n = ot_sy_tok b st
+r = ot_sy_nhex b st o
+if eq r -3
+ret 0
+end
+ret r
+end
+fn ot_syg_hdr b view uchar * st edit ulong 10 a edit uchar 65536 to void
+k = ulong 9
+if ot_sy_is b st ot_syg_kl
+k = 0
+end
+if ot_sy_is b st ot_syg_ivl
+k = 1
+end
+if ot_sy_is b st ot_syg_tl
+k = 2
+end
+n = ot_sy_tok b st
+v = long ot_sy_ndec b st
+if lt k 3
+ot_syg_cp a k v
+end
+end
+note Evaluate a complete CAVP record (subset: 128/256-bit key, 96-bit IV, 128-bit tag; else not counted).
+fn ot_syg_cav st edit ulong 10 a edit uchar 65536 p edit uchar 65536 c edit uchar 65536 to bool
+g = new long 8 0
+kl = ot_syg_cg a 0
+if or ne ot_syg_cg a 1 96 or ne ot_syg_cg a 2 128 and ne kl 128 ne kl 256
+put st 9 1
+ret true
+end
+put g 0 ot_syg_cg a 5
+put g 1 ot_syg_cg a 6
+put g 2 ot_syg_cg a 8
+put g 4 ot_syg_cg a 9
+put g 3 get g 4
+if eq ot_syg_cg a 11 0
+put g 3 ot_syg_cg a 7
+put g 6 1
+end
+put g 5 ot_syg_cg a 10
+if or lt get g 4 0 gt get g 4 65520
+ret false
+end
+cl = ulong get g 4
+for i ulong 16
+put c add cl i get a add 50240 i
+end
+ret ot_syg_go a p c g
+end
+note One line. Gives true when it closed a case; st 9 = 1 for a case that is not counted.
+fn ot_syg_line b view uchar * st edit ulong 10 a edit uchar 65536 p edit uchar 65536 c edit uchar 65536 to bool
+if ot_sy_is b st ot_syg_s
+ret ot_syg_sbox
+end
+if ot_sy_is b st ot_syg_b
+ret ot_syg_blk b st
+end
+if ot_sy_is b st ot_syg_w
+ret ot_syg_wy b st a p c
+end
+put st 9 1
+if eq get b get st 6 91
+ot_syg_hdr b st a
+ret true
+end
+if ot_sy_is b st ot_syg_cnt
+ot_syg_cp a 3 0
+ot_syg_cp a 4 0
+ot_syg_cp a 11 0
+ret true
+end
+if ot_sy_is b st ot_syg_key
+ot_syg_cp a 5 ot_syg_val b st part a 49152 64
+ret true
+end
+if ot_sy_is b st ot_syg_iv
+ot_syg_cp a 6 ot_syg_val b st part a 49216 1024
+ret true
+end
+if ot_sy_is b st ot_syg_aad
+ot_syg_cp a 8 ot_syg_val b st part a 0 49152
+ret true
+end
+if ot_sy_is b st ot_syg_ct
+ot_syg_cp a 9 ot_syg_val b st part c 0 65520
+ret true
+end
+if ot_sy_is b st ot_syg_pt
+ot_syg_cp a 7 ot_syg_val b st p
+ot_syg_cp a 3 1
+if eq ot_syg_cg a 4 1
+put st 9 0
+ret ot_syg_cav st a p c
+end
+ret true
+end
+if ot_sy_is b st ot_syg_tag
+ot_syg_cp a 10 ot_syg_val b st part a 50240 64
+ot_syg_cp a 4 1
+if eq ot_syg_cg a 3 1
+put st 9 0
+ret ot_syg_cav st a p c
+end
+ret true
+end
+if ot_sy_is b st ot_syg_fail
+ot_syg_cp a 11 1
+put st 9 0
+ret ot_syg_cav st a p c
+end
+ret true
+end
+fn ot_syg_file fd int b edit uchar * r edit ulong 4 to void
+st = new ulong 10 0
+a = new uchar 65536 0
+p = new uchar 65536 0
+c = new uchar 65536 0
+while ot_sy_line fd b st bound 9223372036854775807
+n = ot_sy_tok b st
+if gt n 0
+if ne get b get st 6 35
+put st 9 0
+ok = ot_syg_line b st a p c
+if eq get st 9 0
+ot_sy_res r ok ot_syg_area st
+end
+end
+end
+end
+if eq get st 2 2
+put r 1 add get r 1 1
+end
+end
+fn main to int
+b = new uchar 1048576 0
+pth = new uchar 4096 0
+r = new ulong 4 0
+st = new ulong 10 0
+na = argcnt
+i = ulong 1
+while lt i ulong na bound 4096
+fd = ot_sy_open i pth
+if lt fd 0
+put r 1 add get r 1 1
+ot_sy_bad ot_syg_area i st
+else
+ot_syg_file fd b r
+cl = fclose fd
+end
+i = add i 1
+end
+ret ot_sy_done ot_syg_area get r 0 get r 1
+end

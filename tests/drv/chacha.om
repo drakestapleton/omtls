@@ -1,0 +1,189 @@
+note omtls test driver chacha: ChaCha20 (quarter round, block, stream), Poly1305, the Poly1305 key, and
+note AEAD_CHACHA20_POLY1305 through ot_ae_seal / ot_ae_open (alg 3).
+note Records: tests/vectors/chacha/rfc8439-sym.txt (Q B E P K D, see its header) and Wycheproof
+note "A KN AAD MSG CT||TAG CODE" (code 0 valid, 1 invalid, 2 nonce not 12 bytes: the API takes only a 12-byte
+note nonce, so such a case cannot be expressed and counts as refused). Usage: chacha FILE...
+text ot_syc_area "chacha"
+text ot_syc_q "Q"
+text ot_syc_b "B"
+text ot_syc_e "E"
+text ot_syc_p "P"
+text ot_syc_k "K"
+text ot_syc_d "D"
+text ot_syc_a "A"
+fn ot_syc_w b view uchar * st edit ulong 10 to uint
+t = new uchar 4 0
+n = ot_sy_nhex b st t
+v = shl uint get t 0 24
+v = or v shl uint get t 1 16
+v = or v shl uint get t 2 8
+ret or v uint get t 3
+end
+fn ot_syc_qr b view uchar * st edit ulong 10 to bool
+q = new uint 4 0
+for i ulong 4 unroll
+put q i ot_syc_w b st
+end
+ot_cc_qr q
+ok = true
+for i ulong 4 unroll
+ok = and ok eq get q i ot_syc_w b st
+end
+ret ok
+end
+note B KN CTR BLOCK
+fn ot_syc_bk b view uchar * st edit ulong 10 to bool
+kn = new uchar 44 0
+o = new uchar 64 0
+ex = new uchar 64 0
+n = ot_sy_nhex b st kn
+c = uint ot_sy_ndec b st
+m = ot_sy_nhex b st ex
+ot_cc_block kn c o
+ret and eq n 44 and eq m 64 ot_sy_eq o ex 64
+end
+note E KN CTR PT CT
+fn ot_syc_en b view uchar * st edit ulong 10 p edit uchar 65536 c edit uchar 65536 to bool
+kn = new uchar 44 0
+n = ot_sy_nhex b st kn
+ctr = uint ot_sy_ndec b st
+pn = ot_sy_nhex b st p
+cn = ot_sy_nhex b st c
+if or ne n 44 or lt pn 0 ne pn cn
+ret false
+end
+ot_cc_xor kn ctr part p 0 ulong pn
+ret ot_sy_eq p c ulong pn
+end
+note P KEY MSG TAG
+fn ot_syc_po b view uchar * st edit ulong 10 p edit uchar 65536 to bool
+k = new uchar 32 0
+t = new uchar 16 0
+ex = new uchar 16 0
+n = ot_sy_nhex b st k
+pn = ot_sy_nhex b st p
+m = ot_sy_nhex b st ex
+if or ne n 32 or lt pn 0 ne m 16
+ret false
+end
+ot_p1_mac k view part p 0 ulong pn t
+ret ot_sy_eq t ex 16
+end
+note K KN OTK
+fn ot_syc_ok b view uchar * st edit ulong 10 to bool
+kn = new uchar 44 0
+o = new uchar 32 0
+ex = new uchar 32 0
+n = ot_sy_nhex b st kn
+m = ot_sy_nhex b st ex
+ot_cc_pk kn o
+ret and eq n 44 and eq m 32 ot_sy_eq o ex 32
+end
+note D KN AAD PT CT TAG (RFC) or A KN AAD MSG CT||TAG CODE (Wycheproof): fields into a, p, c and f.
+fn ot_syc_ae b view uchar * st edit ulong 10 a edit uchar 65536 p edit uchar 65536 c edit uchar 65536 to bool
+kn = new uchar 44 0
+g = new long 8 0
+put g 0 ot_sy_nhex b st kn
+put g 1 ot_sy_nhex b st a
+put g 2 ot_sy_nhex b st p
+put g 3 ot_sy_nhex b st c
+if eq get st 9 1
+if or lt get g 3 0 gt get g 3 65520
+ret false
+end
+cl = ulong get g 3
+put g 4 ot_sy_nhex b st part c cl 16
+if ne get g 4 16
+ret false
+end
+put g 3 add get g 3 16
+put g 5 0
+else
+put g 4 0
+put g 5 long ot_sy_ndec b st
+end
+ret ot_syc_ae2 kn a p c g
+end
+note g: 0 KN length, 1 aad, 2 pt, 3 ct with its tag, 4 the separate tag length (D records), 5 Wycheproof code.
+fn ot_syc_ae2 kn view uchar 44 a edit uchar 65536 p view uchar 65536 c edit uchar 65536 g view long 8 to bool
+f = new ulong 8 0
+if eq get g 5 2
+ret ne get g 0 44
+end
+bad = or lt get g 1 0 lt get g 2 0
+bad = or bad or lt get g 3 0 lt get g 4 0
+if or bad ne get g 0 44
+ret false
+end
+put f 0 ulong get g 1
+put f 1 ulong get g 2
+put f 2 ulong get g 3
+put f 3 1
+if eq get g 5 1
+put f 3 0
+end
+put f 4 1
+ret ot_sye_run 3 kn a p c f
+end
+fn ot_syc_rec b view uchar * st edit ulong 10 a edit uchar 65536 p edit uchar 65536 c edit uchar 65536 to bool
+if ot_sy_is b st ot_syc_q
+ret ot_syc_qr b st
+end
+if ot_sy_is b st ot_syc_b
+ret ot_syc_bk b st
+end
+if ot_sy_is b st ot_syc_e
+ret ot_syc_en b st p c
+end
+if ot_sy_is b st ot_syc_p
+ret ot_syc_po b st p
+end
+if ot_sy_is b st ot_syc_k
+ret ot_syc_ok b st
+end
+put st 9 0
+if ot_sy_is b st ot_syc_d
+put st 9 1
+end
+ret ot_syc_ae b st a p c
+end
+fn ot_syc_kind b view uchar * st view ulong 10 to bool
+r = or or ot_sy_is b st ot_syc_q ot_sy_is b st ot_syc_b ot_sy_is b st ot_syc_e
+r = or r or ot_sy_is b st ot_syc_p ot_sy_is b st ot_syc_k
+ret or r or ot_sy_is b st ot_syc_d ot_sy_is b st ot_syc_a
+end
+fn ot_syc_file fd int b edit uchar * r edit ulong 4 to void
+st = new ulong 10 0
+a = new uchar 65536 0
+p = new uchar 65536 0
+c = new uchar 65536 0
+while ot_sy_line fd b st bound 9223372036854775807
+n = ot_sy_tok b st
+if ot_syc_kind b st
+ot_sy_res r ot_syc_rec b st a p c ot_syc_area st
+end
+end
+if eq get st 2 2
+put r 1 add get r 1 1
+end
+end
+fn main to int
+b = new uchar 1048576 0
+pth = new uchar 4096 0
+r = new ulong 4 0
+st = new ulong 10 0
+na = argcnt
+i = ulong 1
+while lt i ulong na bound 4096
+fd = ot_sy_open i pth
+if lt fd 0
+put r 1 add get r 1 1
+ot_sy_bad ot_syc_area i st
+else
+ot_syc_file fd b r
+cl = fclose fd
+end
+i = add i 1
+end
+ret ot_sy_done ot_syc_area get r 0 get r 1
+end

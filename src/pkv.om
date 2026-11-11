@@ -1,0 +1,696 @@
+note SPDX-License-Identifier: Apache-2.0
+note pkv.om (ot_pk_): public keys and signature algorithms of X.509 and TLS 1.3, dispatched to the
+note primitives of CONTRACT revision 2 (ot_rsa_key / ot_rsa_pkcs1 / ot_rsa_pss, ot_ec_key /
+note ot_ec_verify, ot_hash, the vendored SHA-256 and ot_s5_ for SHA-384/512). Public data only.
+note Unit order: src/der.om must come earlier in the unit (a global is declared before its first use).
+note
+note Supported (anything else is "unsupported", code 8 in x509.om, false in ot_pk_tls):
+note - keys: rsaEncryption (RFC 3279 2.3.1, parameters NULL); id-RSASSA-PSS (RFC 4055 1.2, parameters
+note   absent, or RSASSA-PSS-params naming SHA-256/384/512 with the same MGF1 hash: then only that hash
+note   may be used with the key); id-ecPublicKey with namedCurve prime256v1 or secp384r1 (RFC 5480).
+note - certificate signatures: sha256/384/512WithRSAEncryption (parameters NULL), RSASSA-PSS with
+note   explicit parameters (hash SHA-256/384/512, MGF1 with the same hash, salt from the parameters,
+note   default 20; a trailerField is refused because DER omits its only value), ecdsa-with-SHA256/384/512
+note   (parameters absent). SHA-1 and MD5 algorithms are well-formed but unsupported.
+note - TLS 1.3 CertificateVerify schemes (RFC 8446 4.2.3): 0x0403 ecdsa_secp256r1_sha256 (P-256 key),
+note   0x0503 ecdsa_secp384r1_sha384 (P-384 key), 0x0804..0x0806 rsa_pss_rsae_sha256/384/512
+note   (rsaEncryption key), 0x0809..0x080b rsa_pss_pss_sha256/384/512 (id-RSASSA-PSS key); salt length
+note   = hash length. rsa_pkcs1_* schemes are refused for CertificateVerify (RFC 8446 4.4.3).
+note
+note The DER readers only read the store ot_der_m, so ot_pk_tlskey copies the SPKI to the last 64 KiB
+note of the store (ot_pk_sc); x509.om never uses that region.
+const ot_pk_sc ulong 16711680
+note ot_pk_k: the last key parsed: 0 type (0 unsupported, 1 rsaEncryption, 2 RSASSA-PSS key, 3 P-256,
+note 4 P-384), 1 n offset, 2 n length, 3 e offset or point offset, 4 e length or point length,
+note 5 PSS key hash + 1 (0: any), 6 and 7 the hash and salt of the last RSASSA-PSS-params read
+global ot_pk_k ulong 8
+note ot_pk_a: the last signature algorithm: 0 kind (0 unsupported, 1 PKCS#1 v1.5, 2 PSS, 3 ECDSA),
+note 1 hash (0 SHA-256, 1 SHA-384, 2 SHA-512), 2 PSS salt length
+global ot_pk_a ulong 3
+note ot_pk_q: one certificate signature check: 0 AlgorithmIdentifier offset, 1 its length, 2 TBS offset,
+note 3 TBS length, 4 signature offset, 5 signature length, 6 issuer SPKI offset, 7 its length
+global ot_pk_q ulong 8
+note ot_pk_st: 0 the length of the SPKI held by ot_pk_tlskey (0: none)
+global ot_pk_st ulong 1
+
+note ot_pk_null: the bytes [q, e) are exactly one NULL
+fn ot_pk_null q ulong e ulong to bool
+if eq ot_der_ex q e 5 false
+ret false
+end
+ret and eq ot_der_vl 0 eq ot_der_nd e
+end
+
+note ot_pk_hid: a hash AlgorithmIdentifier that is exactly [p, e): 0, 1, 2 for SHA-256/384/512 (RFC 5754:
+note parameters absent or NULL), 7 well-formed but another hash, 9 malformed
+fn ot_pk_hid p ulong e ulong to ulong
+if eq ot_der_ex p e 48 false
+ret 9
+end
+if ne ot_der_nd e
+ret 9
+end
+if eq ot_der_ex ot_der_vo e 6 false
+ret 9
+end
+o = ot_der_vo
+l = ot_der_vl
+q = ot_der_nd
+if eq ot_der_okoid o l false
+ret 9
+end
+if lt q e
+if eq ot_pk_null q e false
+ret 9
+end
+end
+if ot_der_oid o l 9 0x60 0x8648016503040201
+ret 0
+end
+if ot_der_oid o l 9 0x60 0x8648016503040202
+ret 1
+end
+if ot_der_oid o l 9 0x60 0x8648016503040203
+ret 2
+end
+ret 7
+end
+
+note ot_pk_mgf: MaskGenAlgorithm exactly [p, e): the MGF1 hash as ot_pk_hid; 7 another MGF; 9 malformed
+fn ot_pk_mgf p ulong e ulong to ulong
+if eq ot_der_ex p e 48 false
+ret 9
+end
+if ne ot_der_nd e
+ret 9
+end
+if eq ot_der_ex ot_der_vo e 6 false
+ret 9
+end
+o = ot_der_vo
+l = ot_der_vl
+q = ot_der_nd
+if eq ot_der_okoid o l false
+ret 9
+end
+if eq ot_der_oid o l 9 0x2a 0x864886f70d010108 false
+ret 7
+end
+ret ot_pk_hid q e
+end
+
+note ot_pk_ctx: the context-tagged field t at i in [i, e) (absent: i unchanged); sets ot_pk_k 6 to the
+note end of the field and returns its contents offset, or 0 with ot_pk_k 6 = 0 when malformed
+fn ot_pk_ctx i ulong e ulong t ulong to ulong
+put ot_pk_k 6 i
+if ge i e
+ret i
+end
+if ne ulong get ot_der_m i t
+ret i
+end
+if eq ot_der_ex i e t false
+put ot_pk_k 6 0
+ret 0
+end
+put ot_pk_k 6 ot_der_nd
+ret ot_der_vo
+end
+
+note ot_pk_pssp: RSASSA-PSS-params exactly [p, e) (RFC 4055 3.1). 0 supported (ot_pk_k 6 hash,
+note 7 salt), 7 well-formed but unsupported (SHA-1 default, another hash, MGF1 hash not the hash),
+note 9 malformed (also a trailerField, whose only value DER omits)
+fn ot_pk_pssp p ulong e ulong to ulong
+if eq ot_der_ex p e 48 false
+ret 9
+end
+if ne ot_der_nd e
+ret 9
+end
+i = ot_der_vo
+h = ulong 7
+m = ulong 7
+s = ulong 20
+v = ot_pk_ctx i e 160
+j = get ot_pk_k 6
+if eq j 0
+ret 9
+end
+if ne j i
+h = ot_pk_hid v j
+if eq h 9
+ret 9
+end
+i = j
+end
+v = ot_pk_ctx i e 161
+j = get ot_pk_k 6
+if eq j 0
+ret 9
+end
+if ne j i
+m = ot_pk_mgf v j
+if eq m 9
+ret 9
+end
+i = j
+end
+v = ot_pk_ctx i e 162
+j = get ot_pk_k 6
+if eq j 0
+ret 9
+end
+if ne j i
+if eq ot_der_ex v j 2 false
+ret 9
+end
+if ne ot_der_nd j
+ret 9
+end
+s = ot_der_small ot_der_vo ot_der_vl
+if gt s 65535
+ret 9
+end
+i = j
+end
+if ne i e
+ret 9
+end
+put ot_pk_k 6 h
+put ot_pk_k 7 s
+if or gt h 2 ne m h
+ret 7
+end
+ret 0
+end
+
+note ot_pk_sigalg: a signature AlgorithmIdentifier exactly [p, e) into ot_pk_a; false when malformed
+fn ot_pk_sigalg p ulong e ulong to bool
+put ot_pk_a 0 0
+put ot_pk_a 1 0
+put ot_pk_a 2 0
+if eq ot_der_ex p e 48 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+if eq ot_der_ex ot_der_vo e 6 false
+ret false
+end
+o = ot_der_vo
+l = ot_der_vl
+q = ot_der_nd
+if eq ot_der_okoid o l false
+ret false
+end
+k = ot_pk_rsaw o l
+if lt k 3
+if eq ot_pk_null q e false
+ret false
+end
+put ot_pk_a 0 1
+put ot_pk_a 1 k
+ret true
+end
+k = ot_pk_ecw o l
+if lt k 3
+if ne q e
+ret false
+end
+put ot_pk_a 0 3
+put ot_pk_a 1 k
+ret true
+end
+if ot_der_oid o l 9 0x2a 0x864886f70d01010a
+if eq q e
+ret true
+end
+r = ot_pk_pssp q e
+if eq r 9
+ret false
+end
+if eq r 0
+put ot_pk_a 0 2
+put ot_pk_a 1 get ot_pk_k 6
+put ot_pk_a 2 get ot_pk_k 7
+end
+ret true
+end
+ret true
+end
+
+note ot_pk_rsaw: sha256/384/512WithRSAEncryption (RFC 8017 A.2.4) as 0/1/2, else 9
+fn ot_pk_rsaw o ulong l ulong to ulong
+if ot_der_oid o l 9 0x2a 0x864886f70d01010b
+ret 0
+end
+if ot_der_oid o l 9 0x2a 0x864886f70d01010c
+ret 1
+end
+if ot_der_oid o l 9 0x2a 0x864886f70d01010d
+ret 2
+end
+ret 9
+end
+
+note ot_pk_ecw: ecdsa-with-SHA256/384/512 (RFC 5758 3.2) as 0/1/2, else 9
+fn ot_pk_ecw o ulong l ulong to ulong
+if ot_der_oid o l 8 0 0x2a8648ce3d040302
+ret 0
+end
+if ot_der_oid o l 8 0 0x2a8648ce3d040303
+ret 1
+end
+if ot_der_oid o l 8 0 0x2a8648ce3d040304
+ret 2
+end
+ret 9
+end
+
+note ot_pk_pint: the INTEGER just read is positive and minimal; its value bytes without the leading
+note zero go to ot_pk_k i (offset) and i + 1 (length)
+fn ot_pk_pint i ulong to bool
+o = ot_der_vo
+n = ot_der_vl
+if eq ot_der_okint o n false
+ret false
+end
+if ge get ot_der_m o 128
+ret false
+end
+if eq get ot_der_m o 0
+o = add o 1
+n = sub n 1
+end
+if eq n 0
+ret false
+end
+put ot_pk_k i o
+put ot_pk_k add i 1 n
+ret true
+end
+
+note ot_pk_rsak: RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER } exactly [p, e)
+fn ot_pk_rsak p ulong e ulong kt ulong to bool
+if eq ot_der_ex p e 48 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+if eq ot_der_ex ot_der_vo e 2 false
+ret false
+end
+if eq ot_pk_pint 1 false
+ret false
+end
+if eq ot_der_ex ot_der_nd e 2 false
+ret false
+end
+if eq ot_pk_pint 3 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+put ot_pk_k 0 kt
+ret true
+end
+
+note ot_pk_ecp: ECParameters exactly [q, e): a namedCurve OID; another well-formed choice is unsupported
+fn ot_pk_ecp q ulong e ulong to bool
+if eq ot_der_rd q e false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+if ne ot_der_tg 6
+ret true
+end
+o = ot_der_vo
+l = ot_der_vl
+if eq ot_der_okoid o l false
+ret false
+end
+if ot_der_oid o l 8 0 0x2a8648ce3d030107
+put ot_pk_k 0 3
+end
+if ot_der_oid o l 5 0 0x2b81040022
+put ot_pk_k 0 4
+end
+ret true
+end
+
+note ot_pk_spki: SubjectPublicKeyInfo exactly [p, e) into ot_pk_k; false when malformed. A well-formed
+note key of another algorithm or curve leaves type 0.
+fn ot_pk_spki p ulong e ulong to bool
+put ot_pk_k 0 0
+put ot_pk_k 5 0
+if eq ot_der_ex p e 48 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+if eq ot_der_ex ot_der_vo e 48 false
+ret false
+end
+ae = ot_der_nd
+if eq ot_der_ex ot_der_vo ae 6 false
+ret false
+end
+o = ot_der_vo
+l = ot_der_vl
+q = ot_der_nd
+if eq ot_der_okoid o l false
+ret false
+end
+if eq ot_pk_bits ae e false
+ret false
+end
+if ot_der_oid o l 9 0x2a 0x864886f70d010101
+if eq ot_pk_null q ae false
+ret false
+end
+ret ot_pk_rsak get ot_pk_k 3 add get ot_pk_k 3 get ot_pk_k 4 1
+end
+if ot_der_oid o l 9 0x2a 0x864886f70d01010a
+ret ot_pk_pssk q ae
+end
+if ot_der_oid o l 7 0 0x2a8648ce3d0201
+ret ot_pk_ecp q ae
+end
+ret true
+end
+
+note ot_pk_bits: subjectPublicKey BIT STRING exactly [b, e) with no unused bits; its bytes after the
+note unused-bits byte go to ot_pk_k 3 (offset) and 4 (length)
+fn ot_pk_bits b ulong e ulong to bool
+if eq ot_der_ex b e 3 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+if eq ot_der_okbits ot_der_vo ot_der_vl false
+ret false
+end
+if ne get ot_der_m ot_der_vo 0
+ret false
+end
+put ot_pk_k 3 add ot_der_vo 1
+put ot_pk_k 4 sub ot_der_vl 1
+ret true
+end
+
+note ot_pk_pssk: an id-RSASSA-PSS key; parameters [q, e) absent or RSASSA-PSS-params
+fn ot_pk_pssk q ulong e ulong to bool
+h = ulong 0
+if lt q e
+r = ot_pk_pssp q e
+if eq r 9
+ret false
+end
+if ne r 0
+ret true
+end
+h = add get ot_pk_k 6 1
+end
+if eq ot_pk_rsak get ot_pk_k 3 add get ot_pk_k 3 get ot_pk_k 4 2 false
+ret false
+end
+put ot_pk_k 5 h
+ret true
+end
+
+note ot_pk_rk: load the RSA key of ot_pk_k into the RSA module (n and e at most 2048 bytes each)
+fn ot_pk_rk to bool
+n = new uchar 2048 0
+x = new uchar 2048 0
+nl = get ot_pk_k 2
+el = get ot_pk_k 4
+if or gt nl 2048 gt el 2048
+ret false
+end
+o = get ot_pk_k 1
+for i ulong nl bound 16777216
+put n i get ot_der_m add o i
+end
+o = get ot_pk_k 3
+for i ulong el bound 16777216
+put x i get ot_der_m add o i
+end
+ret ot_rsa_key part n 0 nl part x 0 el
+end
+
+note ot_pk_ek: load the EC key of ot_pk_k into the EC module
+fn ot_pk_ek to bool
+q = new uchar 256 0
+pl = get ot_pk_k 4
+if gt pl 256
+ret false
+end
+o = get ot_pk_k 3
+for i ulong pl bound 16777216
+put q i get ot_der_m add o i
+end
+c = ulong 1
+if eq get ot_pk_k 0 4
+c = 2
+end
+ret ot_ec_key c part q 0 pl
+end
+
+note ot_pk_ld: load the key of ot_pk_k; false when unsupported or refused by the primitive
+fn ot_pk_ld to bool
+t = get ot_pk_k 0
+if or eq t 1 eq t 2
+ret ot_pk_rk
+end
+if or eq t 3 eq t 4
+ret ot_pk_ek
+end
+ret false
+end
+
+note ot_pk_dig: the digest (alg 0/1/2) of store bytes [p, p + n) into o, zero after it; its length
+fn ot_pk_dig a ulong p ulong n ulong o edit uchar 64 to ulong
+for i ulong 64
+put o i 0
+end
+if eq a 0
+ot_pk_d2 p n o
+ret 32
+end
+ot_pk_d5 eq a 1 p n o
+if eq a 1
+ret 48
+end
+ret 64
+end
+
+note ot_pk_cp: copy at most 4096 store bytes from p into b; the count
+fn ot_pk_cp p ulong n ulong b edit uchar 4096 to ulong
+k = n
+if gt k 4096
+k = 4096
+end
+for i ulong k bound 16777216
+put b i get ot_der_m add p i
+end
+ret k
+end
+
+note ot_pk_d2: SHA-256 (vendored) of store bytes [p, p + n) into o[0..32)
+fn ot_pk_d2 p ulong n ulong o edit uchar 64 to void
+b = new uchar 4096 0
+c = new uchar 104 0
+d = new uchar 32 0
+sha256_init c
+q = p
+r = n
+while gt r 0 bound 16777216
+k = ot_pk_cp q r b
+sha256_update c part b 0 k
+q = add q k
+r = sub r k
+end
+sha256_final c d
+for i ulong 32
+put o i get d i
+end
+end
+
+note ot_pk_d5: SHA-384 (is384) or SHA-512 of store bytes [p, p + n) into o
+fn ot_pk_d5 is384 bool p ulong n ulong o edit uchar 64 to void
+b = new uchar 4096 0
+s = new ulong 32 0
+ot_s5_init s is384
+q = p
+r = n
+while gt r 0 bound 16777216
+k = ot_pk_cp q r b
+ot_s5_update s part b 0 k
+q = add q k
+r = sub r k
+end
+ot_s5_final s o
+end
+
+note ot_pk_fit: the algorithm in ot_pk_a may be used with the key in ot_pk_k
+fn ot_pk_fit to bool
+a = get ot_pk_a 0
+t = get ot_pk_k 0
+if eq a 1
+ret eq t 1
+end
+if eq a 2
+if eq t 1
+ret true
+end
+if eq t 2
+h = get ot_pk_k 5
+ret or eq h 0 eq h add get ot_pk_a 1 1
+end
+ret false
+end
+if eq a 3
+ret or eq t 3 eq t 4
+end
+ret false
+end
+
+note ot_pk_csig: the certificate signature described by ot_pk_q: 0 valid, 5 bad signature (also an
+note algorithm that does not suit the key), 8 unsupported algorithm or a key the primitive refuses
+fn ot_pk_csig to ulong
+s = new uchar 2048 0
+d = new uchar 64 0
+o = get ot_pk_q 0
+if eq ot_pk_sigalg o add o get ot_pk_q 1 false
+ret 5
+end
+if eq get ot_pk_a 0 0
+ret 8
+end
+o = get ot_pk_q 6
+if eq ot_pk_spki o add o get ot_pk_q 7 false
+ret 5
+end
+if eq get ot_pk_k 0 0
+ret 8
+end
+if eq ot_pk_fit false
+ret 5
+end
+if eq ot_pk_ld false
+ret 8
+end
+n = get ot_pk_q 5
+if gt n 2048
+ret 5
+end
+o = get ot_pk_q 4
+for i ulong n bound 16777216
+put s i get ot_der_m add o i
+end
+h = get ot_pk_a 1
+k = ot_pk_dig h get ot_pk_q 2 get ot_pk_q 3 d
+a = get ot_pk_a 0
+r = false
+if eq a 1
+r = ot_rsa_pkcs1 part s 0 n h d
+end
+if eq a 2
+r = ot_rsa_pss part s 0 n h d get ot_pk_a 2
+end
+if eq a 3
+r = ot_ec_verify h d part s 0 n
+end
+if r
+ret 0
+end
+ret 5
+end
+
+note ot_pk_kok: the SPKI at [p, p + n) holds a supported key the primitive accepts (0), else 8
+fn ot_pk_kok p ulong n ulong to ulong
+if eq ot_pk_spki p add p n false
+ret 8
+end
+if eq ot_pk_ld false
+ret 8
+end
+ret 0
+end
+
+note ot_pk_tlskey: hold the server's SubjectPublicKeyInfo DER for ot_pk_tls; false when it is
+note malformed, unsupported, longer than 64 KiB, or refused by the primitive (e.g. RSA under
+note ot_rsa_minbits, a point not on the curve)
+export fn ot_pk_tlskey spki view uchar * to bool
+n = len spki
+put ot_pk_st 0 0
+if or eq n 0 gt n 65536
+ret false
+end
+for i ulong n bound 16777216
+put ot_der_m add ot_pk_sc i get spki i
+end
+if eq ot_pk_kok ot_pk_sc n 8
+ret false
+end
+put ot_pk_st 0 n
+ret true
+end
+
+note ot_pk_sch: the hash of a supported CertificateVerify scheme (RFC 8446 4.2.3) and the key type it
+note needs (hash + 16 * type), or 0 for a scheme that is not supported
+fn ot_pk_sch s ulong to ulong
+if eq s 0x0403
+ret 48
+end
+if eq s 0x0503
+ret 65
+end
+if and ge s 0x0804 le s 0x0806
+ret add 16 sub s 0x0804
+end
+if and ge s 0x0809 le s 0x080b
+ret add 32 sub s 0x0809
+end
+ret 0
+end
+
+note ot_pk_tls: verify a TLS 1.3 CertificateVerify signature over msg (the whole content to be signed)
+note with the key held by ot_pk_tlskey; the scheme must match the key type and curve
+export fn ot_pk_tls scheme ulong msg view uchar * sig view uchar * to bool
+d = new uchar 64 0
+n = get ot_pk_st 0
+if eq n 0
+ret false
+end
+w = ot_pk_sch scheme
+if eq w 0
+ret false
+end
+h = and w 15
+if eq ot_pk_kok ot_pk_sc n 8
+ret false
+end
+t = get ot_pk_k 0
+if ne t shr w 4
+ret false
+end
+if eq t 2
+k = get ot_pk_k 5
+if and ne k 0 ne k add h 1
+ret false
+end
+end
+l = ot_hash h msg d
+if ge t 3
+ret ot_ec_verify h d sig
+end
+ret ot_rsa_pss sig h d l
+end

@@ -1,0 +1,374 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/ecdsa.om: ECDSA P-256/P-384 verification against vector files (Wycheproof and NIST CAVP SigVer,
+note converted to lines "NAME CURVEBITS ENC RC HASHBITS PUB SIG MSG DIGEST", ENC d = DER, r = raw r||s, RC the expected
+note result code: 0 the signature is valid, 1 it must be refused). Every line: the digest must equal ot_hash(MSG)
+note (the hash path), then ot_ec_key + verify must accept exactly when RC is 0.
+note Edge cases, from the first valid DER case of each curve: r = 0, s = 0, r = n, s = n, r = n + 1 (refused),
+note (r, n - s) (accepted: ECDSA signatures are malleable this way, and TLS does not rely on uniqueness), the public
+note key with its last byte changed (off the curve: refused) and with x = p (refused).
+note usage: build/drv_ecdsa FILE...   prints failures, then "PASS ecdsa cases=N" (exit 0) or "FAIL ecdsa ..." (exit 1)
+global ed_f uchar 4194304
+global ed_v ulong 16
+global ed_dg uchar 64
+global ed_pb uchar 128
+global ed_sb uchar 128
+text ed_pass "PASS ecdsa cases="
+text ed_failt "FAIL ecdsa pass="
+text ed_ff " fail="
+text ed_bad "FAIL case "
+text ed_edge "FAIL edge case "
+text ed_nl "\n"
+note wolfram (WolframLanguageEvaluator, 2026-11-11): P-256 p mod 4 = 3, JacobiSymbol[b, p] = 1, y = PowerMod[b,
+note (p+1)/4, p] satisfies y^2 = b mod p: so (0, y) is ON the curve, and (p, y) is the same point with x out of range
+text ed_y0 "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+
+fn ed_say t view uchar * to void
+k = write 1 t 0 len t
+end
+fn ed_num n ulong to void
+d = new uchar 24 0
+v = n
+i = ulong 24
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+k = write 1 d i sub 24 i
+end
+fn ed_hv c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+if and ge c 97 le c 102
+ret add 10 ulong sub c 97
+end
+ret 0
+end
+note hex field ed_f[s, e) into b; byte count
+fn ed_hex s ulong e ulong b edit uchar 65536 to ulong
+n = div sub e s 2
+for i ulong n
+put b i uchar add mul ed_hv get ed_f add s mul i 2 16 ed_hv get ed_f add add s mul i 2 1
+end
+ret n
+end
+fn ed_dec s ulong e ulong to ulong
+v = ulong 0
+for i ulong sub e s
+v = add mul v 10 ulong sub get ed_f add s i 48
+end
+ret v
+end
+fn ed_count ok bool to void
+if ok
+put ed_v 0 add get ed_v 0 1
+else
+put ed_v 1 add get ed_v 1 1
+end
+end
+note one line ed_f[s, e): fields into t (start, end pairs)
+fn ed_line s ulong e ulong to void
+t = new ulong 20 0
+k = ulong 0
+p = s
+while lt p e bound 9223372036854775807
+while lt p e bound 9223372036854775807
+if ne get ed_f p 32
+break
+end
+p = add p 1
+end
+if ge p e
+break
+end
+q = p
+while lt q e bound 9223372036854775807
+if eq get ed_f q 32
+break
+end
+q = add q 1
+end
+if lt k 10
+put t mul k 2 p
+put t add mul k 2 1 q
+end
+k = add k 1
+p = q
+end
+if ne k 9
+ret
+end
+ok = ed_case t
+if not ok
+ed_say ed_bad
+z = write 1 ed_f get t 0 sub get t 1 get t 0
+ed_say ed_nl
+end
+ed_count ok
+if gt get ed_v 12 0
+ed_runedges
+end
+end
+note remember the first valid DER case of a curve for the edge cases (run after its own count)
+fn ed_keep curve ulong alg ulong pub view uchar * sig view uchar * to void
+for i ulong len pub
+put ed_pb i get pub i
+end
+for i ulong len sig
+put ed_sb i get sig i
+end
+put ed_v 10 len pub
+put ed_v 11 len sig
+put ed_v 12 curve
+put ed_v 13 alg
+end
+fn ed_runedges to void
+p = new uchar 128 0
+s = new uchar 128 0
+for i ulong 128
+put p i get ed_pb i
+put s i get ed_sb i
+end
+c = get ed_v 12
+put ed_v 12 0
+ed_edges c part p 0 get ed_v 10 part s 0 get ed_v 11 get ed_v 13
+end
+fn ed_case t view ulong 20 to bool
+dg = new uchar 64 0
+curve = ulong 1
+if eq ed_dec get t 2 get t 3 384
+curve = 2
+end
+hb = ed_dec get t 8 get t 9
+alg = ulong 0
+if eq hb 384
+alg = 1
+end
+if eq hb 512
+alg = 2
+end
+if not ed_digest t alg dg
+ret false
+end
+for i ulong 64
+put ed_dg i get dg i
+end
+valid = eq get ed_f get t 6 48
+got = ed_check t curve alg
+ret eq got valid
+end
+note load the key and verify (DER or raw by the ENC field) with the digest in ed_dg
+fn ed_check t view ulong 20 curve ulong alg ulong to bool
+pub = new uchar 65536 0
+sig = new uchar 65536 0
+dg = new uchar 64 0
+for i ulong 64
+put dg i get ed_dg i
+end
+raw = eq get ed_f get t 4 114
+pn = ed_hex get t 10 get t 11 pub
+sn = ed_hex get t 12 get t 13 sig
+if not ot_ec_key curve part pub 0 pn
+ret false
+end
+if raw
+ret ot_ec_verraw alg dg part sig 0 sn
+end
+got = ot_ec_verify alg dg part sig 0 sn
+if and got eq get ed_v add 3 curve 0
+put ed_v add 3 curve 1
+ed_keep curve alg part pub 0 pn part sig 0 sn
+end
+ret got
+end
+note the hash path: ot_hash(MSG) must equal DIGEST; the digest for verification into dg
+fn ed_digest t view ulong 20 alg ulong dg edit uchar 64 to bool
+m = new uchar 65536 0
+d = new uchar 65536 0
+mn = ed_hex get t 14 get t 15 m
+dn = ed_hex get t 16 get t 17 d
+h = new uchar 64 0
+hl = ot_hash alg part m 0 mn h
+if ne hl dn
+ret false
+end
+for i ulong hl
+if ne get h i get d i
+ret false
+end
+put dg i get h i
+end
+ret true
+end
+
+note ---- edge cases from one valid DER signature (digest in ed_dg) ----
+fn ed_c curve ulong to ulong
+if eq curve 2
+ret 48
+end
+ret 32
+end
+fn ed_edges curve ulong pub view uchar * sig view uchar * alg ulong to void
+c = ed_c curve
+raw = new uchar 96 0
+rs = new ulong 4 0
+ok = ot_ec_derint sig 2 rs 0
+ok = ot_ec_derint sig get rs 1 rs 2
+ok = ot_ec_place sig get rs 0 sub get rs 1 get rs 0 raw c
+ok = ot_ec_place sig get rs 2 sub get rs 3 get rs 2 raw add shl c 8 c
+for k ulong 6
+ed_edge1 curve pub raw alg k
+end
+ed_edgekey curve pub
+end
+note kind 0 r = 0, 1 s = 0, 2 r = n, 3 s = n, 4 r = n + 1, 5 s = n - s (valid)
+fn ed_edge1 curve ulong pub view uchar * raw view uchar 96 alg ulong kind ulong to void
+c = ed_c curve
+w = new ulong 1024 0
+ok = ot_ec_setup w curve
+x = new uchar 96 0
+for i ulong mul c 2
+put x i get raw i
+end
+o = ulong 0
+if or eq kind 1 or eq kind 3 eq kind 5
+o = c
+end
+if lt kind 2
+for i ulong c
+put x add o i 0
+end
+end
+if or eq kind 2 eq kind 3
+ot_ec_export w OT_EC_N part x o c
+end
+if eq kind 4
+ot_ec_add w OT_EC_S1 OT_EC_N OT_EC_ONE OT_EC_P
+ot_ec_export w OT_EC_S1 part x o c
+end
+if eq kind 5
+ok = ot_ec_import w OT_EC_S2 part x c c
+ot_ec_sub w OT_EC_S2 OT_EC_N OT_EC_S2 OT_EC_N
+ot_ec_export w OT_EC_S2 part x c c
+end
+ed_edgecheck curve pub x alg kind
+end
+fn ed_edgecheck curve ulong pub view uchar * x view uchar 96 alg ulong kind ulong to void
+c = ed_c curve
+dg = new uchar 64 0
+for i ulong 64
+put dg i get ed_dg i
+end
+ok = ot_ec_key curve pub
+got = ot_ec_verraw alg dg part x 0 mul c 2
+want = eq kind 5
+if ne got want
+ed_say ed_edge
+ed_num kind
+ed_say ed_nl
+end
+ed_count eq got want
+end
+fn ed_edgekey curve ulong pub view uchar * to void
+k = new uchar 97 0
+n = len pub
+for i ulong n
+put k i get pub i
+end
+put k sub n 1 xor get k sub n 1 1
+a = ot_ec_key curve part k 0 n
+w = new ulong 1024 0
+ok = ot_ec_setup w curve
+c = div sub n 1 2
+ot_ec_export w OT_EC_P part k 1 c
+b = ot_ec_key curve part k 0 n
+if or a b
+ed_say ed_edge
+ed_num 6
+ed_say ed_nl
+end
+ed_count not or a b
+if eq curve 1
+ed_xrange
+end
+end
+note P-256 only: (0, y0) is a valid public point (accepted) and (p, y0) must be refused by the coordinate range check
+fn ed_xrange to void
+k = new uchar 97 0
+put k 0 4
+for i ulong 32
+put k add 33 i uchar add mul ed_hv get ed_y0 mul i 2 16 ed_hv get ed_y0 add mul i 2 1
+end
+a = ot_ec_key 1 part k 0 65
+w = new ulong 1024 0
+ok = ot_ec_setup w 1
+ot_ec_export w OT_EC_P part k 1 32
+b = ot_ec_key 1 part k 0 65
+good = and a not b
+if not good
+ed_say ed_edge
+ed_num 7
+ed_say ed_nl
+end
+ed_count good
+end
+
+fn ed_file i ulong to bool
+pb = new uchar 4096 0
+k = argread i pb 0 4096
+fd = fopen pb 0 ulong k 0 0
+if lt fd 0
+ret false
+end
+n = ulong 0
+while lt n len ed_f bound 100000
+r = read int fd ed_f n sub len ed_f n
+if le r 0
+break
+end
+n = add n ulong r
+end
+z = fclose int fd
+p = ulong 0
+while lt p n bound 9223372036854775807
+q = p
+while lt q n bound 9223372036854775807
+if eq get ed_f q 10
+break
+end
+q = add q 1
+end
+if gt q p
+if ne get ed_f p 35
+ed_line p q
+end
+end
+p = add q 1
+end
+ret true
+end
+fn main to int
+for i ulong sub ulong argcnt 1
+if not ed_file add i 1
+ret 2
+end
+end
+f = get ed_v 1
+p = get ed_v 0
+if eq f 0
+ed_say ed_pass
+ed_num p
+ed_say ed_nl
+ret 0
+end
+ed_say ed_failt
+ed_num p
+ed_say ed_ff
+ed_num f
+ed_say ed_nl
+ret 1
+end

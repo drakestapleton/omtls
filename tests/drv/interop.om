@@ -1,0 +1,418 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/interop.om: the client against OpenSSL's s_server as a VERIFICATION ORACLE (never linked, never in the
+note product). For each certificate type (RSA-2048 leaf signed by an RSA root: RSA-PSS CertificateVerify and a
+note PKCS#1 v1.5 certificate signature; ECDSA P-256 leaf signed by a P-384 root: ECDSA CertificateVerify and an
+note ecdsa-with-SHA384 certificate signature) and each suite, it starts `s_server -www` on a private loopback port,
+note connects as mail.test, sends an HTTP GET and requires the status page s_server writes, naming TLSv1.3 and the
+note suite. Then two refusals: a TLS 1.2-only s_server, and an s_server whose only group is P-256.
+note usage: build/drv_interop FIXTURE-DIR OPENSSL-PATH
+global io_v ulong 16
+global io_dir uchar 4096
+global io_ossl uchar 4096
+global io_pk uchar 8192
+global io_resp uchar 1048576
+text io_host "mail.test"
+text io_via "127.0.0.1"
+text io_none ""
+text io_roots "/roots-both.pem"
+text io_rsac "/leaf-good.pem"
+text io_rsak "/leaf.key"
+text io_ecc "/ec-leaf.pem"
+text io_eck "/ec-leaf.key"
+text io_a1 "s_server"
+text io_a2 "-accept"
+text io_a3 "-cert"
+text io_a4 "-key"
+text io_a5 "-tls1_3"
+text io_a6 "-ciphersuites"
+text io_a7 "-groups"
+text io_a8 "X25519"
+text io_a9 "-www"
+text io_a10 "-naccept"
+text io_a11 "2"
+text io_a12 "-quiet"
+text io_a13 "-tls1_2"
+text io_a14 "P-256"
+text io_s1 "TLS_AES_128_GCM_SHA256"
+text io_s3 "TLS_CHACHA20_POLY1305_SHA256"
+text io_v13 "TLSv1.3"
+text io_req "GET / HTTP/1.0\n\n"
+text io_devnull "/dev/null"
+text io_pass "PASS "
+text io_fail "FAIL "
+text io_c " cert="
+text io_su " suite="
+text io_res " result="
+text io_al " alert="
+text io_nl "\n"
+text io_rsa "rsa"
+text io_ec "ecdsa"
+text io_t12 "tls12-only-server"
+text io_p256 "p256-only-server"
+text io_final "PASS interop cases="
+text io_finalf "FAIL interop pass="
+text io_ff " fail="
+
+fn io_say t view uchar * to void
+k = write 1 t 0 len t
+end
+fn io_num n ulong to void
+d = new uchar 24 0
+v = n
+i = ulong 24
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+k = write 1 d i sub 24 i
+end
+note ---- the s_server argument packet in io_pk ----
+fn io_pkstart to void
+put io_v 4 2
+put io_v 5 0
+end
+fn io_pkt t view uchar * to void
+p = get io_v 4
+n = len t
+put io_pk p uchar and n 255
+put io_pk add p 1 uchar shr n 8
+for i ulong n
+put io_pk add add p 2 i get t i
+end
+put io_v 4 add add p 2 n
+put io_v 5 add get io_v 5 1
+end
+note a record holding fixture-dir + name
+fn io_pkf t view uchar * to void
+p = get io_v 4
+d = get io_v 0
+n = add d len t
+put io_pk p uchar and n 255
+put io_pk add p 1 uchar shr n 8
+for i ulong d
+put io_pk add add p 2 i get io_dir i
+end
+for i ulong len t
+put io_pk add add add p 2 d i get t i
+end
+put io_v 4 add add p 2 n
+put io_v 5 add get io_v 5 1
+end
+fn io_pkossl to void
+p = get io_v 4
+n = get io_v 1
+put io_pk p uchar and n 255
+put io_pk add p 1 uchar shr n 8
+for i ulong n
+put io_pk add add p 2 i get io_ossl i
+end
+put io_v 4 add add p 2 n
+put io_v 5 add get io_v 5 1
+end
+fn io_pkdone to void
+c = get io_v 5
+put io_pk 0 uchar and c 255
+put io_pk 1 uchar shr c 8
+end
+note "127.0.0.1:PORT" as one record
+fn io_pkaddr port ulong to void
+a = new uchar 32 0
+for i ulong len io_via
+put a i get io_via i
+end
+put a 9 58
+d = new uchar 8 0
+v = port
+k = ulong 0
+while true bound 10
+put d k uchar add 48 rem v 10
+k = add k 1
+v = div v 10
+if eq v 0
+break
+end
+end
+for i ulong k
+put a add 10 i get d sub sub k 1 i
+end
+io_pkt part a 0 add 10 k
+end
+note ---- one s_server process: kind 0 RSA, 1 ECDSA; suite 1 AES-128-GCM, 3 ChaCha; mode 0 normal, 1 TLS 1.2 only,
+note 2 P-256 only ----
+fn io_spawn port ulong kind ulong suite ulong mode ulong to long
+io_pkstart
+io_pkossl
+io_pkt io_a1
+io_pkt io_a2
+io_pkaddr port
+io_pkt io_a3
+if eq kind 0
+io_pkf io_rsac
+else
+io_pkf io_ecc
+end
+io_pkt io_a4
+if eq kind 0
+io_pkf io_rsak
+else
+io_pkf io_eck
+end
+io_spawn2 suite mode
+io_pkdone
+pid = fork
+if eq pid 0
+io_child
+end
+ret pid
+end
+note the child: standard streams on /dev/null, then the s_server packet
+fn io_child to void
+nf = fopen io_devnull 0 len io_devnull 2 0
+z = dupfd int nf 0 0
+z = dupfd int nf 1 0
+z = dupfd int nf 2 0
+r = execprog io_pk 0 get io_v 4
+exit 127
+end
+fn io_spawn2 suite ulong mode ulong to void
+if eq mode 1
+io_pkt io_a13
+else
+io_pkt io_a5
+io_pkt io_a6
+if eq suite 1
+io_pkt io_s1
+else
+io_pkt io_s3
+end
+end
+io_pkt io_a7
+if eq mode 2
+io_pkt io_a14
+else
+io_pkt io_a8
+end
+io_pkt io_a9
+io_pkt io_a10
+io_pkt io_a11
+io_pkt io_a12
+end
+note start s_server on a fresh random port and wait until it accepts TCP (a probe connection, hence -naccept 2);
+note three tries on three ports. pp[0] = port, pp[1] = pid. false when no s_server came up.
+fn io_up kind ulong suite ulong mode ulong pp edit ulong 2 to bool
+for t ulong 3
+port = io_port
+pid = io_spawn port kind suite mode
+if io_probe port
+put pp 0 port
+put pp 1 ulong pid
+ret true
+end
+z = killpid int pid 9
+io_reap pid
+end
+ret false
+end
+fn io_probe port ulong to bool
+t0 = monons
+while lt sub monons t0 10000000000 bound 100000
+fd = ot_tl_tcp io_via port
+if ge fd 0
+z = fclose int fd
+ret true
+end
+z = sleepns 50000000
+end
+ret false
+end
+note one handshake (the server is already up)
+fn io_try port ulong to int
+ret ot_tl_connect io_host port io_none
+end
+note GET and read the whole status page into io_resp; its length, or a negative error
+fn io_get to long
+if not ot_tl_write io_req
+ret -23
+end
+b = new uchar 65536 0
+n = ulong 0
+while true bound 100000
+r = ot_tl_read b
+if lt r 0
+ret r
+end
+if eq r 0
+break
+end
+for i ulong ulong r
+if lt add n i len io_resp
+put io_resp add n i get b i
+end
+end
+n = add n ulong r
+end
+ot_tl_close
+ret long n
+end
+fn io_has n ulong t view uchar * to bool
+m = len t
+if lt n m
+ret false
+end
+for p ulong add sub n m 1
+hit = true
+for i ulong m
+if ne get io_resp add p i get t i
+hit = false
+break
+end
+end
+if hit
+ret true
+end
+end
+ret false
+end
+fn io_port to ulong
+rnd = new uchar 2 0
+k = random rnd 0 2 0
+ret add 33000 rem or shl ulong get rnd 0 8 ulong get rnd 1 15000
+end
+fn io_case kind ulong suite ulong to bool
+pp = new ulong 2 0
+c = int 1
+pid = long 0
+if io_up kind suite 0 pp
+pid = long get pp 1
+c = io_try get pp 0
+end
+ok = false
+n = long 0
+if eq c 0
+n = io_get
+if gt n 0
+ok = io_has ulong n io_v13
+if eq suite 1
+ok = and ok io_has ulong n io_s1
+else
+ok = and ok io_has ulong n io_s3
+end
+end
+end
+z = killpid int pid 9
+io_reap pid
+if ok
+io_say io_pass
+else
+io_say io_fail
+end
+if eq kind 0
+io_say io_rsa
+else
+io_say io_ec
+end
+io_say io_su
+if eq suite 1
+io_say io_s1
+else
+io_say io_s3
+end
+io_say io_res
+io_num ulong c
+io_say io_nl
+ret ok
+end
+note a refusal case: the client must stop with error 18 (the server's alert) or a defined refusal, never connect
+fn io_refuse mode ulong to bool
+pp = new ulong 2 0
+c = int 1
+pid = long 0
+if io_up 0 1 mode pp
+pid = long get pp 1
+c = io_try get pp 0
+end
+a = ot_tl_alertrecv
+z = killpid int pid 9
+io_reap pid
+ok = and ne c 0 ne c 1
+if ok
+io_say io_pass
+else
+io_say io_fail
+end
+if eq mode 1
+io_say io_t12
+else
+io_say io_p256
+end
+io_say io_res
+io_num ulong c
+io_say io_al
+io_num ulong a
+io_say io_nl
+ret ok
+end
+fn io_reap pid long to void
+b = new uchar 4 0
+w = waitpid int pid b 0 4 0
+end
+fn main to int
+k = argread 1 io_dir 0 4000
+k2 = argread 2 io_ossl 0 4000
+if or le k 0 le k2 0
+ret 2
+end
+put io_v 0 ulong k
+put io_v 1 ulong k2
+p = new uchar 4096 0
+d = get io_v 0
+for i ulong d
+put p i get io_dir i
+end
+for i ulong len io_roots
+put p add d i get io_roots i
+end
+if le ot_tl_roots part p 0 add d len io_roots 0
+ret 2
+end
+ok = ot_tl_via io_via
+ot_tl_deadline 10000000000
+pass = ulong 0
+fail = ulong 0
+for kind ulong 2
+for s ulong 2
+su = ulong 1
+if eq s 1
+su = 3
+end
+if io_case kind su
+pass = add pass 1
+else
+fail = add fail 1
+end
+end
+end
+for m ulong 2
+if io_refuse add m 1
+pass = add pass 1
+else
+fail = add fail 1
+end
+end
+if eq fail 0
+io_say io_final
+io_num pass
+io_say io_nl
+ret 0
+end
+io_say io_finalf
+io_num pass
+io_say io_ff
+io_num fail
+io_say io_nl
+ret 1
+end

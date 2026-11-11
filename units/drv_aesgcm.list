@@ -1,0 +1,17 @@
+vendor/omega-mcp/sha256-om2.om
+src/ct/cmp.om
+src/ct/s5.om
+src/ct/cc.om
+src/ct/p1.om
+src/ct/aes.om
+src/s5.om
+src/hmac.om
+src/hkdf.om
+src/chacha.om
+src/poly.om
+src/aes.om
+src/gcm.om
+src/aead.om
+tests/drv/symio.om
+tests/drv/aeadchk.om
+tests/drv/aesgcm.om

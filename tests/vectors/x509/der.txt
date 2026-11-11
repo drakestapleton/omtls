@@ -1,0 +1,65 @@
+# der.txt: strict DER (ITU-T X.690 sections 8, 10, 11) and base64 (RFC 4648) cases written for omtls (TlsX509).
+R int_short OK 2 1 020101
+R seq_empty OK 48 0 3000
+R octets_127 OK 4 127 047faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+R long_128 OK 4 128 048180aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+R long_256 OK 4 256 04820100bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+R context_a3 OK 163 3 a303020101
+R indefinite BAD 30800000
+R nonminimal_81_short BAD 048105aaaaaaaaaa
+R nonminimal_82_lead0 BAD 04820080aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+R nonminimal_82_small BAD 04820005aaaaaaaaaa
+R five_length_bytes BAD 04850000000001aa
+R reserved_length_ff BAD 04ff
+R value_overrun BAD 04050102
+R header_only BAD 04
+R length_bytes_missing BAD 048201
+R high_tag_form BAD 1f0100
+R empty BAD -
+I int_zero OK 00
+I int_pos127 OK 7f
+I int_pos128 OK 0080
+I int_minus1 OK ff
+I int_minus128 OK 80
+I int_minus129 OK ff7f
+I int_long_pos OK 00ff111111111111111111111111111111111111111111111111111111111111
+I int_empty BAD -
+I int_pad_zero BAD 0000
+I int_pad_zero7f BAD 007f
+I int_pad_ffff BAD ffff
+I int_pad_ff80 BAD ff80
+B bool_true OK ff
+B bool_false OK 00
+B bool_one BAD 01
+B bool_two_bytes BAD 0000
+B bool_empty BAD -
+O oid_rsaenc OK 2a864886f70d010101
+O oid_bc OK 551d13
+O oid_one_byte OK 2a
+O oid_empty BAD -
+O oid_open_end BAD 2a86
+O oid_pad80 BAD 2a8001
+O oid_pad80_first BAD 8001
+S bits_empty OK 00
+S bits_byte OK 0006
+S bits_unused1 OK 0106
+S bits_unused7 OK 0780
+S bits_unused_bit_set BAD 0107
+S bits_unused8 BAD 0800
+S bits_unused_no_bytes BAD 01
+S bits_no_contents BAD -
+6 b64_foobar 666f6f626172 Zm9vYmFy
+6 b64_foob 666f6f62 Zm9vYg==
+6 b64_fooba 666f6f6261 Zm9vYmE=
+6 b64_f 66 Zg==
+6 b64_all_ff ffffff ////
+6 b64_plus fbef ++8=
+6 b64_short_group BAD Zm9vYg=
+6 b64_pad_bits_2 BAD Zm9vYh==
+6 b64_pad_bits_1 BAD Zm9vYmF=
+6 b64_pad_middle BAD Zm9=vYg=
+6 b64_after_pad BAD Zm9vYg==Zg==
+6 b64_bad_char BAD Zm9v*mFy
+6 b64_pad_first BAD =m9v
+6 b64_three_pads BAD Z===
+6 b64_url_alphabet BAD Zm9v-_8=

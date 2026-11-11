@@ -1,0 +1,107 @@
+note omtls test driver hkdf: ot_hk_extract / ot_hk_expand on records P alg SALT IKM PRK (RFC 5869 A.1-A.3 extract)
+note and X alg SALT IKM INFO L OKM V (V 1: expand gives OKM; V 0: expand must refuse, e.g. L > 255 * hashlen).
+note Usage: hkdf FILE...
+text ot_syk_tp "P"
+text ot_syk_tx "X"
+text ot_syk_area "hkdf"
+note f: 0 salt length, 1 ikm length, 2 info length, 3 L, 4 expected length, 5 V, 6 record kind (0 P, 1 X).
+fn ot_syk_rec b view uchar * st edit ulong 10 a edit uchar 65536 c edit uchar 65536 f edit long 8 to bool
+info = new uchar 4096 0
+ex = new uchar 16384 0
+alg = ot_sy_alg ot_sy_ndec b st
+put f 0 ot_sy_nhex b st a
+put f 1 ot_sy_nhex b st c
+if eq get f 6 1
+put f 2 ot_sy_nhex b st info
+put f 3 long ot_sy_ndec b st
+end
+put f 4 ot_sy_nhex b st ex
+put f 5 long ot_sy_ndec b st
+bad = or lt get f 0 0 lt get f 1 0
+bad = or bad lt get f 2 0
+if or bad lt get f 4 0
+ret false
+end
+if eq get f 6 0
+ret ot_syk_p alg a c ex f
+end
+ret ot_syk_xr alg a c info ex f
+end
+fn ot_syk_ext alg ulong a view uchar 65536 c view uchar 65536 f view long 8 prk edit uchar 64 to ulong
+sn = ulong get f 0
+cn = ulong get f 1
+ret ot_hk_extract alg view part a 0 sn view part c 0 cn prk
+end
+fn ot_syk_p alg ulong a view uchar 65536 c view uchar 65536 ex view uchar 16384 f view long 8 to bool
+prk = new uchar 64 0
+hl = ot_syk_ext alg a c f prk
+if or eq hl 0 ne long hl get f 4
+ret false
+end
+ret ot_sy_eq prk ex hl
+end
+fn ot_syk_e3 alg ulong prk view uchar 64 info view uchar 4096 f view long 8 okm edit uchar 16384 to bool
+inn = ulong get f 2
+ln = ulong get f 3
+ret ot_hk_expand alg prk view part info 0 inn part okm 0 ln
+end
+fn ot_syk_xr alg ulong a view uchar 65536 c view uchar 65536 info view uchar 4096 ex view uchar 16384 f view long 8 to bool
+prk = new uchar 64 0
+okm = new uchar 16384 0
+hl = ot_syk_ext alg a c f prk
+if eq hl 0
+ret false
+end
+if gt get f 3 16384
+ret false
+end
+ok = ot_syk_e3 alg prk info f okm
+if eq get f 5 0
+ret not ok
+end
+if not ok
+ret false
+end
+ret and eq get f 3 get f 4 ot_sy_eq okm ex ulong get f 3
+end
+fn ot_syk_file fd int b edit uchar * r edit ulong 4 to void
+st = new ulong 10 0
+a = new uchar 65536 0
+c = new uchar 65536 0
+f = new long 8 0
+while ot_sy_line fd b st bound 9223372036854775807
+n = ot_sy_tok b st
+if ot_sy_is b st ot_syk_tp
+put f 6 0
+put f 2 0
+ot_sy_res r ot_syk_rec b st a c f ot_syk_area st
+end
+if ot_sy_is b st ot_syk_tx
+put f 6 1
+ot_sy_res r ot_syk_rec b st a c f ot_syk_area st
+end
+end
+if eq get st 2 2
+put r 1 add get r 1 1
+end
+end
+fn main to int
+b = new uchar 1048576 0
+pth = new uchar 4096 0
+r = new ulong 4 0
+st = new ulong 10 0
+na = argcnt
+i = ulong 1
+while lt i ulong na bound 4096
+fd = ot_sy_open i pth
+if lt fd 0
+put r 1 add get r 1 1
+ot_sy_bad ot_syk_area i st
+else
+ot_syk_file fd b r
+cl = fclose fd
+end
+i = add i 1
+end
+ret ot_sy_done ot_syk_area get r 0 get r 1
+end

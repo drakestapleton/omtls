@@ -1,0 +1,178 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/der.om: ot_der_ and ot_b64_ cases. Arguments: vector files. Line forms (hex "-" = empty):
+note   R <name> OK <tag> <value-length> <hex> | R <name> BAD <hex>   ot_der_rd over exactly the bytes;
+note       OK also needs the TLV to end at the last byte
+note   I|B|O|S <name> OK|BAD <hex of contents>   ot_der_okint / okbool / okoid / okbits
+note   6 <name> <hex of the decoded bytes>|BAD <base64 text>   ot_b64_dec
+text ot_x5_zar "der"
+text ot_x5_zwR "R"
+text ot_x5_zwI "I"
+text ot_x5_zwB "B"
+text ot_x5_zwO "O"
+text ot_x5_zwS "S"
+text ot_x5_zw6 "6"
+text ot_x5_zwK "OK"
+text ot_x5_zwX "BAD"
+text ot_x5_zm1 "wrong tag or length"
+text ot_x5_zm2 "accepted, expected BAD"
+text ot_x5_zm3 "refused, expected OK"
+text ot_x5_zm4 "malformed vector line"
+text ot_x5_zm5 "cannot read vector file"
+text ot_x5_zm6 "wrong decoded bytes"
+
+note ot_x5_zdres: compare a result with the OK/BAD token 2
+fn ot_x5_zdres r bool to void
+if ot_x5_zteq 2 ot_x5_zwK
+if r
+ot_x5_zipass
+else
+ot_x5_zifail ot_x5_zar ot_x5_zm3
+end
+ret
+end
+if ot_x5_zteq 2 ot_x5_zwX
+if r
+ot_x5_zifail ot_x5_zar ot_x5_zm2
+else
+ot_x5_zipass
+end
+ret
+end
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+end
+
+fn ot_x5_zdR to void
+if ot_x5_zteq 2 ot_x5_zwX
+n = ot_x5_zthex 3 0
+if lt n 0
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+ot_x5_zdres ot_der_rd 0 ulong n
+ret
+end
+m = ot_x5_zthex 5 0
+if lt m 0
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+if eq ot_der_rd 0 ulong m false
+ot_x5_zifail ot_x5_zar ot_x5_zm3
+ret
+end
+t = ot_x5_ztdec 3
+l = ot_x5_ztdec 4
+if or ne ot_der_tg ulong t ne ot_der_vl ulong l
+ot_x5_zifail ot_x5_zar ot_x5_zm1
+ret
+end
+if ne ot_der_nd ulong m
+ot_x5_zifail ot_x5_zar ot_x5_zm1
+ret
+end
+ot_x5_zipass
+end
+
+note ot_x5_zdC: content checks; k 1 INTEGER, 2 BOOLEAN, 3 OID, 4 BIT STRING
+fn ot_x5_zdC k ulong to void
+n = ot_x5_zthex 3 0
+if lt n 0
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+u = ulong n
+r = false
+if eq k 1
+r = ot_der_okint 0 u
+end
+if eq k 2
+r = ot_der_okbool 0 u
+end
+if eq k 3
+r = ot_der_okoid 0 u
+end
+if eq k 4
+r = ot_der_okbits 0 u
+end
+ot_x5_zdres r
+end
+
+note ot_x5_zd6: the base64 token is copied to store offset 65536 and decoded to offset 0; the expected
+note bytes are put at offset 1048576
+fn ot_x5_zd6 to void
+if ne ot_x5_ztn 4
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+o = ot_x5_ztk 3
+n = ot_x5_ztl 3
+for i ulong n bound 16777216
+put ot_der_m add 65536 i get ot_x5_zib add o i
+end
+r = ot_b64_dec 65536 add 65536 n 0
+if ot_x5_zteq 2 ot_x5_zwX
+if lt r 0
+ot_x5_zipass
+else
+ot_x5_zifail ot_x5_zar ot_x5_zm2
+end
+ret
+end
+x = ot_x5_zthex 2 1048576
+if lt x 0
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+ret
+end
+if lt r 0
+ot_x5_zifail ot_x5_zar ot_x5_zm3
+ret
+end
+if or ne r x eq ot_der_eq 0 1048576 ulong x false
+ot_x5_zifail ot_x5_zar ot_x5_zm6
+ret
+end
+ot_x5_zipass
+end
+
+fn ot_x5_zdline to void
+if ot_x5_zteq 0 ot_x5_zwR
+ot_x5_zdR
+ret
+end
+if ot_x5_zteq 0 ot_x5_zwI
+ot_x5_zdC 1
+ret
+end
+if ot_x5_zteq 0 ot_x5_zwB
+ot_x5_zdC 2
+ret
+end
+if ot_x5_zteq 0 ot_x5_zwO
+ot_x5_zdC 3
+ret
+end
+if ot_x5_zteq 0 ot_x5_zwS
+ot_x5_zdC 4
+ret
+end
+if ot_x5_zteq 0 ot_x5_zw6
+ot_x5_zd6
+ret
+end
+ot_x5_zifail ot_x5_zar ot_x5_zm4
+end
+
+fn main to int
+a = ulong 1
+while lt long a argcnt bound 64
+if eq ot_x5_ziread a false
+ot_x5_zifail ot_x5_zar ot_x5_zm5
+else
+while ot_x5_ziline bound 1000000
+ot_x5_zdline
+end
+end
+a = add a 1
+end
+ret ot_x5_ziend ot_x5_zar
+end

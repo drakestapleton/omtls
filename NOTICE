@@ -1,0 +1,11 @@
+omtls
+Copyright 2026 AIEN (aien-dev)
+
+This product includes software from omega-mv (Radicle rad:z6do9WDBhuSnvopDkgFdFr1yWA62), copied unchanged
+from omega-mcp (Radicle rad:z3e8UBQVfwEcESJrcTWEbyMAHWFBZ) commit 3c554d1637de3da1220c8c5340f4ef8ca64702c3,
+path vendor/omega-mv/om/sha256/sha256-om2.om, under vendor/omega-mcp/ (Apache-2.0):
+  sha256-om2.om (sha256 dbf002dd6aa36585632b9d01d98ac3f0bd2fa0f0475082940de53638847994bb)
+
+The test vectors under tests/vectors/ come from the sources named in tests/vectors/PROVENANCE.md (RFC text,
+NIST CAVP files, and Project Wycheproof files under the Apache License 2.0, whose licence text is kept beside
+them).

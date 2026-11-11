@@ -1,0 +1,6 @@
+ec-skip-scalar-range|src/ec.om|if or not ot_ec_lt w OT_EC_S1 OT_EC_N not ot_ec_lt w OT_EC_S2 OT_EC_N|if false
+ec-skip-on-curve|src/ec.om|if not ot_ec_oncurve w OT_EC_QX|if false
+ec-skip-coordinate-range|src/ec.om|if or not ot_ec_lt w OT_EC_QX OT_EC_P not ot_ec_lt w add OT_EC_QX 1 OT_EC_P|if false
+ec-wrong-doubling|src/ec.om|ot_ec_add w 43 44 43 p|ot_ec_add w 43 44 44 p
+ec-no-digest-truncation|src/ec.om|ok = ot_ec_import w OT_EC_E part digest 0 m|ok = ot_ec_import w OT_EC_E part digest 0 hl
+ec-accept-negative-der-integer|src/ec.om|if ne and get sig s 128 0|if false

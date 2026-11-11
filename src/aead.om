@@ -1,0 +1,87 @@
+note omtls AEAD front (CONTRACT Interfaces): alg 1 AES-128-GCM, 2 AES-256-GCM, 3 ChaCha20-Poly1305 (RFC 8439 2.8).
+note kn: key in bytes 0..31 (AES-128 uses 0..15), 12-byte nonce in 32..43. buf: text in buf[0 .. len-16], tag in the
+note last 16 bytes. Refusals are defined, never traps: len buf < 16 or an unknown alg (seal writes zeros; open
+note returns false with buf zeroed); a bad tag (buf zeroed, false). Open verifies the tag before any decryption.
+note The ChaCha20-Poly1305 tag: Poly1305 under the block-0 key over aad || pad16 || ct || pad16 || le64 || le64.
+fn ot_ae_cptag kn view uchar 44 aad view uchar * ct view uchar * tag edit uchar 16 to void
+pk = new uchar 32 0
+st = new ulong 24 0
+lb = new uchar 16 0
+ot_cc_pk kn pk
+ot_p1_key st pk
+ot_p1_upd st aad true
+ot_p1_upd st ct true
+na = len aad
+nc = len ct
+for i ulong 8 unroll
+put lb i uchar and shr na mul i 8 255
+put lb add 8 i uchar and shr nc mul i 8 255
+end
+ot_p1_blk st lb 1
+ot_p1_tag st tag
+for i ulong 32 unroll
+put pk i 0
+end
+for i ulong 24 unroll
+put st i 0
+end
+end
+fn ot_ae_zero buf edit uchar * to void
+for i ulong len buf
+put buf i 0
+end
+end
+fn ot_ae_cpseal kn view uchar 44 aad view uchar * buf edit uchar * to void
+t = new uchar 16 0
+m = sub len buf 16
+ot_cc_xor kn 1 part buf 0 m
+ot_ae_cptag kn aad view part buf 0 m t
+for i ulong 16 unroll
+put buf add m i get t i
+end
+end
+fn ot_ae_cpopen kn view uchar 44 aad view uchar * buf edit uchar * to bool
+t = new uchar 16 0
+rt = new uchar 16 0
+m = sub len buf 16
+ot_ae_cptag kn aad view part buf 0 m t
+for i ulong 16 unroll
+put rt i get buf add m i
+end
+ok = ot_ct_eq16 t rt
+if not ok
+ot_ae_zero buf
+ret false
+end
+ot_cc_xor kn 1 part buf 0 m
+ret true
+end
+export fn ot_ae_seal alg ulong kn view uchar 44 aad view uchar * buf edit uchar * to void
+if lt len buf 16
+ot_ae_zero buf
+ret
+end
+if eq alg 3
+ot_ae_cpseal kn aad buf
+ret
+end
+if or eq alg 1 eq alg 2
+ot_gcm_seal eq alg 2 kn aad buf
+ret
+end
+ot_ae_zero buf
+end
+export fn ot_ae_open alg ulong kn view uchar 44 aad view uchar * buf edit uchar * to bool
+if lt len buf 16
+ot_ae_zero buf
+ret false
+end
+if eq alg 3
+ret ot_ae_cpopen kn aad buf
+end
+if or eq alg 1 eq alg 2
+ret ot_gcm_open eq alg 2 kn aad buf
+end
+ot_ae_zero buf
+ret false
+end

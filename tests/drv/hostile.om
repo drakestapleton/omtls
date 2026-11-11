@@ -1,0 +1,538 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/hostile.om: the client against the hostile test server (tests/srv/tlssrv.om), one forked server per
+note case on a random private loopback port. Each case states the client's defined result; the server then reads
+note everything the client sends until it closes and counts records that are not alerts: that count must be 0 in every
+note refusal case (no application data, so no plaintext, leaves the client after a refusal). A trap or signal in either
+note process fails the case.
+note usage: build/drv_hostile FIXTURE-DIR   (tests/fixtures/srv)
+global hd_v ulong 16
+global hd_dir uchar 4096
+text hd_host "mail.test"
+text hd_via "127.0.0.1"
+text hd_alpn "imap"
+text hd_none ""
+text hd_ping "ping: the client's application data"
+text hd_root "/root.pem"
+text hd_key "/leaf-key.txt"
+text hd_good "/leaf-good.der"
+text hd_other "/leaf-other.der"
+text hd_expired "/leaf-expired.der"
+text hd_untrusted "/leaf-untrusted.der"
+text hd_pass "PASS "
+text hd_fail "FAIL "
+text hd_got " client="
+text hd_want " want="
+text hd_srv " server-extra-records="
+text hd_st " server-status="
+text hd_nl "\n"
+text hd_final "PASS hostile cases="
+text hd_finalf "FAIL hostile pass="
+text hd_ff " fail="
+text hd_n0 "ok"
+text hd_n1 "bad-finished"
+text hd_n2 "bad-certificate-verify"
+text hd_n3 "downgrade-tls12"
+text hd_n4 "hello-retry-request"
+text hd_n5 "low-order-key-share"
+text hd_n6 "unsolicited-extension"
+text hd_n7 "plaintext-handshake-after-keys"
+text hd_n8 "truncated-record"
+text hd_n9 "oversized-record"
+text hd_n10 "alert-flood"
+text hd_n11 "renegotiation-attempt"
+text hd_n12 "bad-record-mac"
+text hd_n13 "key-update-both-ways"
+text hd_n14 "truncated-handshake-record"
+text hd_n15 "oversized-handshake-record"
+text hd_n16 "eof-after-server-hello"
+text hd_n17 "wrong-certificate-name"
+text hd_n18 "expired-certificate"
+text hd_n19 "untrusted-root"
+text hd_n20 "ok-alpn-aes128"
+text hd_n21 "fragmented-flight"
+text hd_n22 "eof-without-close-notify"
+text hd_n23 "wrong-session-id-echo"
+text hd_n24 "pkcs1-certificate-verify"
+text hd_n25 "tls13-serverhello-with-downgrade-sentinel"
+text hd_n26 "certificate-entry-of-1000001-bytes"
+
+fn hd_say t view uchar * to void
+k = write 1 t 0 len t
+end
+fn hd_num n long to void
+d = new uchar 24 0
+v = n
+ng = lt v 0
+if ng
+v = neg v
+end
+i = ulong 24
+while true bound 30
+i = sub i 1
+put d i uchar add 48 rem v 10
+v = div v 10
+if eq v 0
+break
+end
+end
+if ng
+i = sub i 1
+put d i 45
+end
+k = write 1 d i sub 24 i
+end
+fn hd_name c ulong to void
+if eq c 0
+hd_say hd_n0
+end
+if eq c 1
+hd_say hd_n1
+end
+if eq c 2
+hd_say hd_n2
+end
+if eq c 3
+hd_say hd_n3
+end
+if eq c 4
+hd_say hd_n4
+end
+if eq c 5
+hd_say hd_n5
+end
+if eq c 6
+hd_say hd_n6
+end
+if eq c 7
+hd_say hd_n7
+end
+if eq c 8
+hd_say hd_n8
+end
+if eq c 9
+hd_say hd_n9
+end
+if eq c 10
+hd_say hd_n10
+end
+hd_name2 c
+end
+fn hd_name2 c ulong to void
+if eq c 11
+hd_say hd_n11
+end
+if eq c 12
+hd_say hd_n12
+end
+if eq c 13
+hd_say hd_n13
+end
+if eq c 14
+hd_say hd_n14
+end
+if eq c 15
+hd_say hd_n15
+end
+if eq c 16
+hd_say hd_n16
+end
+if eq c 17
+hd_say hd_n17
+end
+if eq c 18
+hd_say hd_n18
+end
+if eq c 19
+hd_say hd_n19
+end
+if eq c 20
+hd_say hd_n20
+end
+if eq c 21
+hd_say hd_n21
+end
+if eq c 22
+hd_say hd_n22
+end
+if eq c 23
+hd_say hd_n23
+end
+if eq c 24
+hd_say hd_n24
+end
+if eq c 25
+hd_say hd_n25
+end
+if eq c 26
+hd_say hd_n26
+end
+end
+note path = fixture dir + name, into p; length
+fn hd_path p edit uchar 4096 t view uchar * to ulong
+n = get hd_v 0
+for i ulong n
+put p i get hd_dir i
+end
+for i ulong len t
+put p add n i get t i
+end
+ret add n len t
+end
+
+note case table: server mode, leaf file (0 good, 1 other, 2 expired, 3 untrusted), forced suite, fragment size,
+note expected connect result, expected read result (0: the echo must work; checked only when connect gives 0)
+fn hd_case c ulong t edit long 6 to void
+for i ulong 6
+put t i 0
+end
+put t 0 long c
+put t 3 16384
+if le c 16
+put t 0 long c
+end
+if eq c 1
+put t 4 17
+end
+if eq c 2
+put t 4 16
+end
+if eq c 3
+put t 4 8
+end
+if eq c 4
+put t 4 10
+end
+if eq c 5
+put t 4 9
+end
+if eq c 6
+put t 4 11
+end
+if eq c 7
+put t 4 5
+end
+if eq c 8
+put t 5 -3
+end
+if eq c 9
+put t 5 -4
+end
+if eq c 10
+put t 5 -18
+end
+hd_case2 c t
+end
+fn hd_case2 c ulong t edit long 6 to void
+if eq c 11
+put t 5 -21
+end
+if eq c 12
+put t 5 -7
+end
+if eq c 14
+put t 4 3
+end
+if eq c 15
+put t 4 4
+end
+if eq c 16
+put t 4 3
+end
+if eq c 17
+put t 0 0
+put t 1 1
+put t 4 12
+end
+if eq c 18
+put t 0 0
+put t 1 2
+put t 4 13
+end
+if eq c 19
+put t 0 0
+put t 1 3
+put t 4 14
+end
+if eq c 20
+put t 0 0
+put t 2 4865
+end
+if eq c 21
+put t 0 0
+put t 3 7
+end
+if eq c 22
+put t 0 17
+put t 5 -3
+end
+if eq c 23
+put t 0 18
+put t 4 9
+end
+if eq c 24
+put t 0 19
+put t 4 9
+end
+if eq c 25
+put t 0 20
+put t 4 8
+end
+if eq c 26
+put t 0 21
+put t 4 15
+end
+end
+
+note the server process: load, accept one connection, run the mode, drain, exit with the extra-record count
+fn hd_server lfd int t view long 6 to void
+p = new uchar 4096 0
+q = new uchar 4096 0
+lf = get t 1
+n = ulong 0
+if eq lf 0
+n = hd_path p hd_good
+end
+if eq lf 1
+n = hd_path p hd_other
+end
+if eq lf 2
+n = hd_path p hd_expired
+end
+if eq lf 3
+n = hd_path p hd_untrusted
+end
+m = hd_path q hd_key
+if not ot_ts_load part p 0 n part q 0 m
+exit 90
+end
+ot_ts_mode ulong get t 0 ulong get t 2 ulong get t 3
+fd = accept lfd 0
+if lt fd 0
+exit 91
+end
+z = fclose lfd
+c = ot_ts_accept int fd
+md = get ot_ts_v 0
+early = or or eq md OT_TS_DOWNGRADE eq md OT_TS_HRR eq md OT_TS_EARLYEOF
+if eq md OT_TS_EARLYEOF
+z = shutdown int fd 1
+end
+if and eq c 0 not early
+hd_serve
+end
+bad = ot_ts_drain
+z = fclose int fd
+if gt bad 80
+exit 80
+end
+exit int bad
+end
+fn hd_serve to void
+m = get ot_ts_v 0
+if eq m OT_TS_KEYUPD
+if not ot_tl_keyupd 1
+exit 92
+end
+end
+if or or or eq m OT_TS_TRUNC eq m OT_TS_OVERSIZE or eq m OT_TS_ALERTS eq m OT_TS_RENEG eq m OT_TS_BADMAC
+ot_ts_hostile
+ret
+end
+if eq m OT_TS_NOCLOSE
+note end the stream without close_notify: the client must report truncation, not end of data
+put ot_ts_v 8 1
+z = shutdown ot_tl_fd 1
+ret
+end
+b = new uchar 4096 0
+while true bound 1000
+r = ot_tl_read b
+if le r 0
+break
+end
+if not ot_tl_write part b 0 ulong r
+break
+end
+end
+ot_tl_close
+end
+
+note the client side of one case: connect result, then (when it connected) the read result
+fn hd_client port ulong t view long 6 r edit long 2 to void
+p = new uchar 4096 0
+n = hd_path p hd_root
+k = ot_tl_roots part p 0 n
+if le k 0
+put r 0 999
+ret
+end
+ok = ot_tl_via hd_via
+c = long 0
+if eq get t 2 4865
+c = long ot_tl_connect hd_host port hd_alpn
+else
+c = long ot_tl_connect hd_host port hd_none
+end
+put r 0 c
+put r 1 0
+if ne c 0
+ret
+end
+b = new uchar 4096 0
+m = get t 0
+if or eq m 0 eq m 13
+if not ot_tl_write hd_ping
+put r 1 -23
+ret
+end
+end
+x = ot_tl_read b
+if gt x 0
+note an echo must return the same bytes
+if ne ulong x len hd_ping
+put r 1 -100
+end
+for i ulong len hd_ping
+if ne get b i get hd_ping i
+put r 1 -101
+end
+end
+ot_tl_close
+ret
+end
+if lt x 0
+put r 1 x
+ret
+end
+put r 1 -102
+end
+
+fn hd_listen port edit ulong 1 to long
+sa = new uchar 16 0
+rnd = new uchar 2 0
+one = new uchar 4 0
+put one 0 1
+for tries ulong 50
+k = random rnd 0 2 0
+pt = add 20000 rem or shl ulong get rnd 0 8 ulong get rnd 1 20000
+put sa 0 2
+put sa 2 uchar shr pt 8
+put sa 3 uchar and pt 255
+put sa 4 127
+put sa 7 1
+fd = socknew 2 524289 0
+if lt fd 0
+ret -1
+end
+note SO_REUSEADDR
+z = sockopt int fd 1 2 one 0 4
+b = bind int fd sa 0 16
+if eq b 0
+l = listen int fd 4
+if eq l 0
+put port 0 pt
+ret fd
+end
+end
+z = fclose int fd
+end
+ret -1
+end
+fn hd_run c ulong to bool
+t = new long 6 0
+hd_case c t
+pa = new ulong 1 0
+lfd = hd_listen pa
+if lt lfd 0
+ret false
+end
+pid = fork
+if eq pid 0
+hd_server int lfd t
+exit 99
+end
+z = fclose int lfd
+r = new long 2 0
+hd_client get pa 0 t r
+st = hd_wait pid
+want0 = get t 4
+want1 = get t 5
+ok = and eq get r 0 want0 eq st 0
+if and ok eq want0 0
+ok = eq get r 1 want1
+end
+if ok
+hd_say hd_pass
+else
+hd_say hd_fail
+end
+hd_name c
+hd_say hd_got
+hd_num get r 0
+hd_say hd_want
+hd_num want0
+if eq want0 0
+hd_say hd_got
+hd_num get r 1
+hd_say hd_want
+hd_num want1
+end
+hd_say hd_st
+hd_num long st
+hd_say hd_nl
+ret ok
+end
+note the server's exit status (its extra-record count), or 200+ for a signal
+fn hd_wait pid long to ulong
+b = new uchar 4 0
+t0 = monons
+while true bound 9223372036854775807
+w = waitpid int pid b 0 4 1
+if eq w pid
+st = or ulong get b 0 shl ulong get b 1 8
+if eq and st 127 0
+ret and shr st 8 255
+end
+ret add 200 and st 127
+end
+if gt sub monons t0 60000000000
+z = killpid int pid 9
+w = waitpid int pid b 0 4 0
+ret 255
+end
+z = sleepns 1000000
+end
+ret 255
+end
+fn main to int
+if lt argcnt 2
+ret 2
+end
+k = argread 1 hd_dir 0 4000
+if le k 0
+ret 2
+end
+put hd_v 0 ulong k
+ot_tl_deadline 10000000000
+pass = ulong 0
+fail = ulong 0
+for c ulong 27
+if hd_run c
+pass = add pass 1
+else
+fail = add fail 1
+end
+end
+if eq fail 0
+hd_say hd_final
+hd_num long pass
+hd_say hd_nl
+ret 0
+end
+hd_say hd_finalf
+hd_num long pass
+hd_say hd_ff
+hd_num long fail
+hd_say hd_nl
+ret 1
+end

@@ -1,0 +1,143 @@
+note SPDX-License-Identifier: Apache-2.0
+note tm.om (ot_tm_): civil UTC date-time to Unix seconds, and the two ASN.1 time forms that
+note RFC 5280 4.1.2.5 allows in a certificate (UTCTime YYMMDDHHMMSSZ, GeneralizedTime YYYYMMDDHHMMSSZ:
+note Z only, seconds present, no fraction; UTCTime YY >= 50 is 19YY, YY < 50 is 20YY).
+note ot_tm_civil uses the days-from-civil method: shift the year to start on 1 March so the leap day
+note is the last day, count 400-year eras (146097 days each), then days within the era; 719468 is the
+note day number of 1970-01-01 in that count. Only proleptic Gregorian dates, no leap seconds.
+note wolfram: UnixTime[DateObject[{1970,1,1,0,0,0},TimeZone->0]] = 0
+note wolfram: UnixTime[DateObject[{2000,2,29,0,0,0},TimeZone->0]] = 951782400
+note wolfram: UnixTime[DateObject[{2038,1,19,3,14,8},TimeZone->0]] = 2147483648
+note wolfram: UnixTime[DateObject[{2049,12,31,23,59,59},TimeZone->0]] = 2524607999
+note wolfram: UnixTime[DateObject[{2050,1,1,0,0,0},TimeZone->0]] = 2524608000
+note wolfram: UnixTime[DateObject[{1950,1,1,0,0,0},TimeZone->0]] = -631152000
+note wolfram: UnixTime[DateObject[{9999,12,31,23,59,59},TimeZone->0]] = 253402300799
+note wolfram: LeapYearQ[{y}] for y = 1900, 2000, 2100, 2024 = False, True, False, True
+note wolfram: UnixTime[DateObject[{1,1,1,0,0,0},TimeZone->0]] = -62135596800 (proleptic Gregorian)
+note wolfram: UnixTime[DateObject[{2100,3,1,0,0,0},TimeZone->0]] = 4107542400
+note ot_tm_bad: the value every refusal returns (no certificate time can be it)
+note Unit order: src/der.om must come earlier in the unit (a global is declared before its first use).
+const ot_tm_bad long -9223372036854775808
+
+fn ot_tm_leap y long to bool
+if ne rem y 4 0
+ret false
+end
+if ne rem y 100 0
+ret true
+end
+ret eq rem y 400 0
+end
+
+fn ot_tm_mdays y long mo long to long
+if eq mo 2
+if ot_tm_leap y
+ret 29
+end
+ret 28
+end
+if or or eq mo 4 eq mo 6 or eq mo 9 eq mo 11
+ret 30
+end
+ret 31
+end
+
+note ot_tm_days: the day number of y-mo-d counted from 1970-01-01
+fn ot_tm_days y long mo long d long to long
+yy = y
+if le mo 2
+yy = sub y 1
+end
+era = div yy 400
+if lt yy 0
+era = div sub yy 399 400
+end
+yoe = sub yy mul era 400
+mp = add mo 9
+if gt mo 2
+mp = sub mo 3
+end
+x = div add mul mp 153 2 5
+x = add x sub d 1
+x = add x mul yoe 365
+x = add x div yoe 4
+x = sub x div yoe 100
+x = add x mul era 146097
+ret sub x 719468
+end
+
+note ot_tm_civil: seconds since 1970-01-01T00:00:00Z; the caller checks the fields are in range
+fn ot_tm_civil y long mo long d long h long mi long s long to long
+x = mul ot_tm_days y mo d 86400
+x = add x mul h 3600
+x = add x mul mi 60
+ret add x s
+end
+
+note ot_tm_dg: n decimal digits at store offset p, or -1 when one is not a digit
+fn ot_tm_dg p ulong n ulong to long
+v = long 0
+for i ulong n bound 16777216
+c = get ot_der_m add p i
+if or lt c 48 gt c 57
+ret -1
+end
+v = add mul v 10 long sub c 48
+end
+ret v
+end
+
+note ot_tm_fld: MMDDHHMMSSZ at store offset o for year y, or ot_tm_bad. Year 0000 is refused
+note (no certificate needs it).
+fn ot_tm_fld y long o ulong to long
+if lt y 1
+ret ot_tm_bad
+end
+if ne get ot_der_m add o 10 90
+ret ot_tm_bad
+end
+mo = ot_tm_dg o 2
+d = ot_tm_dg add o 2 2
+h = ot_tm_dg add o 4 2
+mi = ot_tm_dg add o 6 2
+s = ot_tm_dg add o 8 2
+if or lt mo 1 gt mo 12
+ret ot_tm_bad
+end
+if or lt d 1 gt d ot_tm_mdays y mo
+ret ot_tm_bad
+end
+if or or lt h 0 gt h 23 or lt mi 0 gt mi 59
+ret ot_tm_bad
+end
+if or lt s 0 gt s 59
+ret ot_tm_bad
+end
+ret ot_tm_civil y mo d h mi s
+end
+
+note ot_tm_der: the time TLV at store offset p (wholly inside [p, e)) as Unix seconds, or ot_tm_bad.
+note Tag 0x17 UTCTime with exactly 13 bytes, tag 0x18 GeneralizedTime with exactly 15 bytes.
+note Which form a certificate must use for which year is the caller's rule (x509.om).
+fn ot_tm_der p ulong e ulong to long
+if eq ot_der_rd p e false
+ret ot_tm_bad
+end
+t = ot_der_tg
+v = ot_der_vo
+n = ot_der_vl
+if and eq t 23 eq n 13
+y = ot_tm_dg v 2
+if lt y 0
+ret ot_tm_bad
+end
+if lt y 50
+ret ot_tm_fld add y 2000 add v 2
+end
+ret ot_tm_fld add y 1900 add v 2
+end
+if and eq t 24 eq n 15
+ret ot_tm_fld ot_tm_dg v 4 add v 4
+end
+ret ot_tm_bad
+end

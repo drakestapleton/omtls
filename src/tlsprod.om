@@ -1,0 +1,36 @@
+note SPDX-License-Identifier: Apache-2.0
+note tlsprod.om: the product's side of the TLS layer's hooks. Tests link tests/tlshook.om instead, which can fix the
+note ClientHello, the private key, the clock and a pinned leaf for the RFC 8448 replay and can log secrets. None of that
+note exists in a product build: these functions are the only definitions of the hook names there.
+note randomness from Linux getrandom (the `random` host word, blocking until the pool is ready); false when the system
+note gives none, and the handshake then stops with error 19
+fn ot_tl_hk_random b edit uchar * to bool
+n = len b
+p = ulong 0
+while lt p n bound 1000000
+k = random b p sub n p 0
+if eq k -4
+continue
+end
+if le k 0
+ret false
+end
+p = add p ulong k
+end
+ret eq p n
+end
+note no fixed ClientHello: 0 means "build it"
+fn ot_tl_hk_ch ch edit uchar 2048 priv edit uchar 32 to ulong
+ret 0
+end
+fn ot_tl_hk_leaf d view uchar * to void
+end
+note 255 means "validate with the X.509 code"
+fn ot_tl_hk_cert to ulong
+ret 255
+end
+fn ot_tl_hk_now to long
+ret div realns 1000000000
+end
+fn ot_tl_klog which ulong s view uchar 64 to void
+end

@@ -1,0 +1,6 @@
+vendor/omega-mcp/sha256-om2.om
+src/ct/cmp.om
+src/ct/x25.om
+src/x25519.om
+tests/drv/symio.om
+tests/drv/x25519.om

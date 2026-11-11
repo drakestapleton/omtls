@@ -1,0 +1,475 @@
+note SPDX-License-Identifier: Apache-2.0
+note net.om: name resolution and TCP for omtls (prefix ot_dn_ and ot_io_).
+note Resolution order: a dotted IPv4 literal; then /etc/hosts (IPv4 lines); then one DNS A query over UDP to the
+note first IPv4 "nameserver" of /etc/resolv.conf (RFC 1035 4.1; recursion desired). The answer is not authenticated:
+note TLS certificate validation of the host name is what protects the connection, not DNS. IPv6 is not supported in
+note this slice (stated in the README). All failures are defined refusals (negative results), never traps.
+note Results: the resolved address is written to the caller's 4-byte array; return 0, or
+note   -1 not a resolvable name, -2 no nameserver, -3 DNS I/O or timeout, -4 malformed or failed DNS answer.
+global ot_dn_buf uchar 1048576
+global ot_dn_v ulong 8
+text ot_dn_t_hosts "/etc/hosts"
+text ot_dn_t_resolv "/etc/resolv.conf"
+text ot_dn_t_ns "nameserver"
+const OT_DN_NS long 5000000000
+
+note ---- dotted IPv4 literal: true and the 4 bytes when s is exactly a.b.c.d with each part 0..255 ----
+fn ot_dn_ipv4 s view uchar * a edit uchar 4 to bool
+n = len s
+pi = ulong 0
+v = ulong 0
+digits = ulong 0
+for i ulong n
+c = get s i
+if eq c 46
+if or eq digits 0 ge pi 3
+ret false
+end
+put a pi uchar v
+pi = add pi 1
+v = 0
+digits = 0
+continue
+end
+if or lt c 48 gt c 57
+ret false
+end
+v = add mul v 10 ulong sub c 48
+digits = add digits 1
+if or gt v 255 gt digits 3
+ret false
+end
+end
+if or ne pi 3 eq digits 0
+ret false
+end
+put a 3 uchar v
+ret true
+end
+
+note ---- read a small system file into ot_dn_buf; length or -1 ----
+fn ot_dn_load path view uchar * to long
+fd = fopen path 0 len path 0 0
+if lt fd 0
+ret -1
+end
+n = ulong 0
+cap = len ot_dn_buf
+while lt n cap bound 9223372036854775807
+k = read int fd ot_dn_buf n sub cap n
+if eq k -4
+continue
+end
+if le k 0
+break
+end
+n = add n ulong k
+end
+z = fclose int fd
+ret long n
+end
+
+note ASCII case-insensitive comparison of ot_dn_buf[p, p+n) with s
+fn ot_dn_bufeq p ulong n ulong s view uchar * to bool
+if ne n len s
+ret false
+end
+for i ulong n
+x = get ot_dn_buf add p i
+y = get s i
+if and ge x 65 le x 90
+x = add x 32
+end
+if and ge y 65 le y 90
+y = add y 32
+end
+if ne x y
+ret false
+end
+end
+ret true
+end
+fn ot_dn_isspace c uchar to bool
+ret or or eq c 32 eq c 9 eq c 13
+end
+
+note ---- /etc/hosts: first IPv4 line naming host ----
+fn ot_dn_hosts host view uchar * a edit uchar 4 to bool
+n = ot_dn_load ot_dn_t_hosts
+if lt n 0
+ret false
+end
+e = ulong n
+p = ulong 0
+while lt p e bound 9223372036854775807
+q = p
+while lt q e bound 9223372036854775807
+if eq get ot_dn_buf q 10
+break
+end
+q = add q 1
+end
+if ot_dn_hostline p q host a
+ret true
+end
+p = add q 1
+end
+ret false
+end
+note the address token ot_dn_buf[i, j) as IPv4 into a
+fn ot_dn_tokip i ulong j ulong a edit uchar 4 to bool
+if gt sub j i 64
+ret false
+end
+t = new uchar 64 0
+for k ulong sub j i
+put t k get ot_dn_buf add i k
+end
+ret ot_dn_ipv4 part t 0 sub j i a
+end
+note the end of the token starting at i (space, tab, CR or '#' ends it)
+fn ot_dn_tokend i ulong q ulong to ulong
+j = i
+while lt j q bound 9223372036854775807
+c = get ot_dn_buf j
+if or ot_dn_isspace c eq c 35
+break
+end
+j = add j 1
+end
+ret j
+end
+fn ot_dn_hostline p ulong q ulong host view uchar * a edit uchar 4 to bool
+note tokens of one line; the first is the address, the others names; '#' starts a comment
+i = p
+first = true
+while lt i q bound 9223372036854775807
+while lt i q bound 9223372036854775807
+if not ot_dn_isspace get ot_dn_buf i
+break
+end
+i = add i 1
+end
+if ge i q
+break
+end
+if eq get ot_dn_buf i 35
+break
+end
+j = ot_dn_tokend i q
+if first
+first = false
+if not ot_dn_tokip i j a
+ret false
+end
+else
+if ot_dn_bufeq i sub j i host
+ret true
+end
+end
+i = j
+end
+ret false
+end
+
+note ---- the first IPv4 nameserver of /etc/resolv.conf ----
+fn ot_dn_nameserver a edit uchar 4 to bool
+n = ot_dn_load ot_dn_t_resolv
+if lt n 0
+ret false
+end
+e = ulong n
+p = ulong 0
+note (the nameserver line: "nameserver ADDRESS")
+while lt p e bound 9223372036854775807
+q = p
+while lt q e bound 9223372036854775807
+if eq get ot_dn_buf q 10
+break
+end
+q = add q 1
+end
+m = len ot_dn_t_ns
+if gt sub q p m
+if ot_dn_bufeq p m ot_dn_t_ns
+i = add p m
+while lt i q bound 9223372036854775807
+if not ot_dn_isspace get ot_dn_buf i
+break
+end
+i = add i 1
+end
+j = ot_dn_tokend i q
+if gt j i
+if ot_dn_tokip i j a
+ret true
+end
+end
+end
+end
+p = add q 1
+end
+ret false
+end
+
+note ---- DNS query for the A record of host ----
+note encode QNAME into b from offset 12; returns the end offset or 0 when host is not a valid name
+fn ot_dn_qname host view uchar * b edit uchar 512 to ulong
+n = len host
+if gt n 0
+if eq get host sub n 1 46
+n = sub n 1
+end
+end
+if or eq n 0 gt n 253
+ret 0
+end
+o = ulong 12
+s = ulong 0
+for i ulong add n 1
+brk = true
+if lt i n
+brk = eq get host i 46
+end
+if brk
+o = ot_dn_label host s sub i s b o
+if eq o 0
+ret 0
+end
+s = add i 1
+end
+end
+put b o 0
+ret add o 1
+end
+note one label host[s, s+l) at b[o]: length byte then the bytes; the next offset, or 0 when the label is invalid
+fn ot_dn_label host view uchar * s ulong l ulong b edit uchar 512 o ulong to ulong
+if or eq l 0 gt l 63
+ret 0
+end
+put b o uchar l
+for k ulong l
+c = get host add s k
+if or or le c 32 ge c 127 eq c 46
+ret 0
+end
+put b add add o 1 k c
+end
+ret add add o 1 l
+end
+note skip a (possibly compressed) name in the answer at offset o; returns the offset after it, or 0 when malformed
+fn ot_dn_skip r view uchar 1500 n ulong o ulong to ulong
+p = o
+note every pass consumes at least 2 bytes of a 1500-byte answer, so 1500 passes always suffice
+while true bound 1500
+if ge p n
+ret 0
+end
+c = get r p
+if eq c 0
+ret add p 1
+end
+if eq and c 192 192
+if ge add p 1 n
+ret 0
+end
+ret add p 2
+end
+if ne and c 192 0
+ret 0
+end
+p = add add p 1 ulong c
+end
+ret 0
+end
+fn ot_dn_query host view uchar * ns view uchar 4 a edit uchar 4 to long
+q = new uchar 512 0
+r = new uchar 1500 0
+k = random q 0 2 0
+if ne k 2
+ret -3
+end
+put q 2 1
+put q 5 1
+e = ot_dn_qname host q
+if eq e 0
+ret -1
+end
+put q add e 1 1
+put q add e 3 1
+ql = add e 4
+put ot_dn_v 0 ql
+got = ot_dn_xfer ns q ql r
+if lt got 12
+ret -3
+end
+ret ot_dn_answer r ulong got q a
+end
+note send the query q[0, ql) to ns:53 over UDP; the answer with the same id in r: its length, or -3
+fn ot_dn_xfer ns view uchar 4 q view uchar 512 ql ulong r edit uchar 1500 to long
+sa = new uchar 16 0
+put sa 0 2
+put sa 3 53
+for i ulong 4
+put sa add 4 i get ns i
+end
+fd = socknew 2 526338 0
+if lt fd 0
+ret -3
+end
+c = connect int fd sa 0 16
+w = long -1
+if eq c 0
+w = send int fd q 0 ql 0
+end
+if ne w long ql
+z = fclose int fd
+ret -3
+end
+got = ot_dn_wait int fd q r
+z = fclose int fd
+ret got
+end
+fn ot_dn_wait fd int q view uchar 512 r edit uchar 1500 to long
+until = add monons OT_DN_NS
+note junk datagrams are bounded by the 5 s deadline, not by a count
+while true bound 9223372036854775807
+left = sub until monons
+if le left 0
+ret -3
+end
+z = waitio fd 1 left
+if eq z -4
+continue
+end
+if le z 0
+ret -3
+end
+got = recv fd r 0 1500 0
+if ge got 12
+if and eq get r 0 get q 0 eq get r 1 get q 1
+ret got
+end
+end
+end
+ret -3
+end
+fn ot_dn_u16 r view uchar 1500 p ulong to ulong
+ret or shl ulong get r p 8 ulong get r add p 1
+end
+note the answer must repeat our question (bytes 12 .. ql of the query, names compared ASCII case-insensitively)
+fn ot_dn_answer r view uchar 1500 n ulong q view uchar 512 a edit uchar 4 to long
+ql = get ot_dn_v 0
+note header: QR set, opcode 0, RCODE 0, one question
+if or ne and get r 2 248 128 ne and get r 3 15 0
+ret -4
+end
+if or ne get r 4 0 ne get r 5 1
+ret -4
+end
+if gt ql n
+ret -4
+end
+if not ot_dn_qsame r q ql
+ret -4
+end
+ret ot_dn_rrs r n ql a
+end
+fn ot_dn_qsame r view uchar 1500 q view uchar 512 ql ulong to bool
+for i ulong sub ql 12
+x = get r add 12 i
+y = get q add 12 i
+if and ge x 65 le x 90
+x = add x 32
+end
+if and ge y 65 le y 90
+y = add y 32
+end
+if ne x y
+ret false
+end
+end
+ret true
+end
+note the answer records after the question at ql: the first IN A record with 4 bytes of data
+fn ot_dn_rrs r view uchar 1500 n ulong ql ulong a edit uchar 4 to long
+an = ot_dn_u16 r 6
+p = ql
+for i ulong an
+p = ot_dn_skip r n p
+if or eq p 0 gt add p 10 n
+ret -4
+end
+ty = ot_dn_u16 r p
+cl = ot_dn_u16 r add p 2
+rl = ot_dn_u16 r add p 8
+p = add p 10
+if gt add p rl n
+ret -4
+end
+if and and eq ty 1 eq cl 1 eq rl 4
+for j ulong 4
+put a j get r add p j
+end
+ret 0
+end
+p = add p rl
+end
+ret -4
+end
+
+fn ot_dn_resolve host view uchar * a edit uchar 4 to long
+if ot_dn_ipv4 host a
+ret 0
+end
+if ot_dn_hosts host a
+ret 0
+end
+ns = new uchar 4 0
+if not ot_dn_nameserver ns
+ret -2
+end
+ret ot_dn_query host ns a
+end
+
+note ---- TCP connect to a.b.c.d:port, nonblocking; fd or a negative errno ----
+fn ot_io_connect a view uchar 4 port ulong until long to long
+sa = new uchar 16 0
+pn = new uchar 32 0
+put sa 0 2
+put sa 2 uchar shr port 8
+put sa 3 uchar and port 255
+for i ulong 4
+put sa add 4 i get a i
+end
+fd = socknew 2 526337 0
+if lt fd 0
+ret fd
+end
+r = connect int fd sa 0 16
+if eq r -115
+left = sub until monons
+z = long 0
+if gt left 0
+z = waitio int fd 4 left
+end
+if le z 0
+c = fclose int fd
+ret -110
+end
+note writable is also how a refused connection reports itself: only a peer address proves it connected
+if lt peername int fd pn 0 32 0
+c = fclose int fd
+ret -111
+end
+r = 0
+end
+if ne r 0
+c = fclose int fd
+ret r
+end
+one = new uchar 4 0
+put one 0 1
+s = sockopt int fd 6 1 one 0 4
+ret fd
+end

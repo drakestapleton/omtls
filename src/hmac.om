@@ -1,0 +1,130 @@
+note omtls HMAC (RFC 2104) over SHA-256 (alg 0, vendored), SHA-384 (1), SHA-512 (2).
+note Internal helpers keep two contexts (c5 for SHA-384/512, c2 for SHA-256) and dispatch on the public alg.
+fn ot_hm_bs alg ulong to ulong
+if eq alg 0
+ret 64
+end
+if or eq alg 1 eq alg 2
+ret 128
+end
+ret 0
+end
+fn ot_hm_hl alg ulong to ulong
+if eq alg 0
+ret 32
+end
+if eq alg 1
+ret 48
+end
+if eq alg 2
+ret 64
+end
+ret 0
+end
+fn ot_hm_hi alg ulong c5 edit ulong 32 c2 edit uchar 104 to void
+if eq alg 0
+sha256_init c2
+else
+ot_s5_init c5 eq alg 1
+end
+end
+fn ot_hm_hu alg ulong c5 edit ulong 32 c2 edit uchar 104 d view uchar * to void
+if eq alg 0
+sha256_update c2 d
+else
+ot_s5_update c5 d
+end
+end
+fn ot_hm_hf alg ulong c5 edit ulong 32 c2 edit uchar 104 o edit uchar 64 to void
+t = new uchar 32 0
+if eq alg 0
+sha256_final c2 t
+for i ulong 32 unroll
+put o i get t i
+put t i 0
+put o add 32 i 0
+end
+else
+ot_s5_final c5 o
+end
+end
+fn ot_hm_zc c5 edit ulong 32 c2 edit uchar 104 to void
+for i ulong 32 unroll
+put c5 i 0
+end
+for i ulong 104
+put c2 i 0
+end
+end
+note The key block: the key, or its hash when longer than the block size, zero-padded to 128 bytes.
+fn ot_hm_kb alg ulong key view uchar * kb edit uchar 128 to void
+for i ulong 128
+put kb i 0
+end
+n = len key
+t = new uchar 64 0
+if gt n ot_hm_bs alg
+hl = ot_hash alg key t
+for i ulong 64 unroll
+put kb i get t i
+put t i 0
+end
+ret
+end
+for i ulong n
+put kb i get key i
+end
+end
+note Start the inner hash: H(K xor ipad || ...).
+fn ot_hm_beg alg ulong kb view uchar 128 c5 edit ulong 32 c2 edit uchar 104 to void
+pad = new uchar 128 0
+for i ulong 128
+put pad i xor get kb i 54
+end
+ot_hm_hi alg c5 c2
+ot_hm_hu alg c5 c2 view part pad 0 ot_hm_bs alg
+for i ulong 128
+put pad i 0
+end
+end
+note Finish: inner digest, then H(K xor opad || inner) into o (bytes past the digest length zero).
+fn ot_hm_end alg ulong kb view uchar 128 c5 edit ulong 32 c2 edit uchar 104 o edit uchar 64 to void
+pad = new uchar 128 0
+ib = new uchar 64 0
+ot_hm_hf alg c5 c2 ib
+for i ulong 128
+put pad i xor get kb i 92
+end
+ot_hm_hi alg c5 c2
+ot_hm_hu alg c5 c2 view part pad 0 ot_hm_bs alg
+ot_hm_hu alg c5 c2 view part ib 0 ot_hm_hl alg
+ot_hm_hf alg c5 c2 o
+for i ulong 128
+put pad i 0
+end
+for i ulong 64 unroll
+put ib i 0
+end
+ot_hm_zc c5 c2
+end
+note HMAC(key, msg) into o; gives the tag length (32/48/64), or 0 with o all zero for an unknown alg.
+export fn ot_hm_mac alg ulong key view uchar * msg view uchar * o edit uchar 64 to ulong
+hl = ot_hm_hl alg
+kb = new uchar 128 0
+c5 = new ulong 32 0
+c2 = new uchar 104 0
+for i ulong 64 unroll
+put o i 0
+end
+if eq hl 0
+ret 0
+end
+ot_hm_kb alg key kb
+ot_hm_beg alg kb c5 c2
+ot_hm_hu alg c5 c2 msg
+ot_hm_end alg kb c5 c2 o
+for i ulong 128
+put kb i 0
+end
+ret hl
+end

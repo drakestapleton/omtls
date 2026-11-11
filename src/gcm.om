@@ -1,0 +1,186 @@
+note omtls AES-GCM driver layer (NIST SP 800-38D) with the 12-byte IV only: J0 = IV || 0^31 || 1, text blocks
+note from inc32(J0). Branches and indices depend only on lengths, counters and the public alg.
+note Round keys: is256 false AES-128 (key bytes 0..15 of kn), true AES-256 (bytes 0..31).
+fn ot_gcm_ks is256 bool kn view uchar 44 rk edit ulong 240 to void
+k = new uchar 32 0
+s = new ulong 64 0
+w = new ulong 64 0
+for i ulong 32 unroll
+put k i get kn i
+end
+if is256
+ot_aes_k256 k rk s w
+else
+ot_aes_k128 k rk s w
+end
+for i ulong 32 unroll
+put k i 0
+end
+ot_gcm_z64 s w
+end
+fn ot_gcm_z64 s edit ulong 64 w edit ulong 64 to void
+for i ulong 64 unroll
+put s i 0
+put w i 0
+end
+end
+fn ot_gcm_enc is256 bool rk view ulong 240 s edit ulong 64 w edit ulong 64 to void
+if is256
+ot_aes_e256 rk s w
+else
+ot_aes_e128 rk s w
+end
+end
+note Counter block for block q of s: the nonce, then the 32-bit big-endian counter c.
+fn ot_gcm_cb kn view uchar 44 s edit ulong 64 q ulong c ulong to void
+for i ulong 12 unroll
+put s add mul q 16 i ulong get kn add 32 i
+end
+for i ulong 4 unroll
+put s add add mul q 16 12 i and shr c sub 24 mul i 8 255
+end
+end
+note hj: 0..1 H = E(K, 0^128) as big-endian halves, 2..3 E(K, J0).
+fn ot_gcm_hj is256 bool kn view uchar 44 rk view ulong 240 hj edit ulong 4 to void
+s = new ulong 64 0
+w = new ulong 64 0
+ot_gcm_cb kn s 1 1
+ot_gcm_enc is256 rk s w
+for q ulong 2 unroll
+a = ulong 0
+b = ulong 0
+for i ulong 8 unroll
+a = or shl a 8 get s add mul q 16 i
+b = or shl b 8 get s add add mul q 16 8 i
+end
+put hj mul q 2 a
+put hj add mul q 2 1 b
+end
+ot_gcm_z64 s w
+end
+note buf ^= the keystream from counter 2 (CTR mode, SP 800-38D 6.5), four blocks per AES call.
+fn ot_gcm_ctr is256 bool kn view uchar 44 rk view ulong 240 buf edit uchar * to void
+s = new ulong 64 0
+w = new ulong 64 0
+n = len buf
+p = ulong 0
+c = ulong 2
+while lt p n bound 9223372036854775807
+for q ulong 4 unroll
+ot_gcm_cb kn s q and add c q 0xffffffff
+end
+ot_gcm_enc is256 rk s w
+m = sub n p
+if gt m 64
+m = 64
+end
+ot_gcm_x s buf p m
+p = add p m
+c = add c 4
+end
+ot_gcm_z64 s w
+end
+fn ot_gcm_x s view ulong 64 buf edit uchar * p ulong m ulong to void
+for i ulong m
+j = add p i
+v = xor ulong get buf j get s i
+put buf j ot_ct_lo8 v
+end
+end
+note x ^= up to 16 bytes of d from p (zero-padded) as big-endian halves.
+fn ot_gcm_ld d view uchar * p ulong n ulong x edit ulong 2 to void
+a = ulong 0
+b = ulong 0
+for i ulong n
+v = ulong get d add p i
+if lt i 8
+a = or a shl v sub 56 mul i 8
+else
+b = or b shl v sub 56 mul sub i 8 8
+end
+end
+put x 0 xor get x 0 a
+put x 1 xor get x 1 b
+end
+note GHASH of d (zero-padded to 16 bytes) into x under h.
+fn ot_gcm_gh x edit ulong 2 h view ulong 2 d view uchar * to void
+n = len d
+p = ulong 0
+while lt p n bound 9223372036854775807
+m = sub n p
+if gt m 16
+m = 16
+end
+ot_gcm_ld d p m x
+ot_gcm_mul x h
+p = add p m
+end
+end
+fn ot_gcm_out x view ulong 2 hj view ulong 4 tag edit uchar 16 to void
+a = xor get x 0 get hj 2
+b = xor get x 1 get hj 3
+for i ulong 8 unroll
+put tag i ot_ct_lo8 shr a sub 56 mul i 8
+put tag add 8 i ot_ct_lo8 shr b sub 56 mul i 8
+end
+end
+note tag = GHASH(aad, ct, lengths in bits) ^ E(K, J0), big-endian bytes.
+fn ot_gcm_tag hj view ulong 4 aad view uchar * ct view uchar * tag edit uchar 16 to void
+x = new ulong 2 0
+h = new ulong 2 0
+put h 0 get hj 0
+put h 1 get hj 1
+ot_gcm_gh x h aad
+ot_gcm_gh x h ct
+put x 0 xor get x 0 shl len aad 3
+put x 1 xor get x 1 shl len ct 3
+ot_gcm_mul x h
+ot_gcm_out x hj tag
+put x 0 0
+put x 1 0
+put h 0 0
+put h 1 0
+end
+fn ot_gcm_seal is256 bool kn view uchar 44 aad view uchar * buf edit uchar * to void
+rk = new ulong 240 0
+hj = new ulong 4 0
+t = new uchar 16 0
+m = sub len buf 16
+ot_gcm_ks is256 kn rk
+ot_gcm_hj is256 kn rk hj
+ot_gcm_ctr is256 kn rk part buf 0 m
+ot_gcm_tag hj aad view part buf 0 m t
+for i ulong 16 unroll
+put buf add m i get t i
+end
+ot_gcm_zk rk hj
+end
+fn ot_gcm_zk rk edit ulong 240 hj edit ulong 4 to void
+for i ulong 240
+put rk i 0
+end
+for i ulong 4 unroll
+put hj i 0
+end
+end
+fn ot_gcm_open is256 bool kn view uchar 44 aad view uchar * buf edit uchar * to bool
+rk = new ulong 240 0
+hj = new ulong 4 0
+t = new uchar 16 0
+rt = new uchar 16 0
+m = sub len buf 16
+ot_gcm_ks is256 kn rk
+ot_gcm_hj is256 kn rk hj
+ot_gcm_tag hj aad view part buf 0 m t
+for i ulong 16 unroll
+put rt i get buf add m i
+end
+if not ot_ct_eq16 t rt
+ot_gcm_zk rk hj
+ot_ae_zero buf
+ret false
+end
+ot_gcm_ctr is256 kn rk part buf 0 m
+ot_gcm_zk rk hj
+ret true
+end

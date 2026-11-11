@@ -1,0 +1,899 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/srv/tlssrv.om: a TLS 1.3 SERVER for tests only (prefix ot_ts_). Never part of a product build.
+note It reuses the client's record layer and key schedule (src/tls.om: the same functions serve both directions
+note because a process holds one connection) and signs CertificateVerify with RSA-PSS-SHA256 using a test key
+note (tests/fixtures/srv/leaf-key.txt) through ot_bn_modexp. A mode makes it hostile (see ot_ts_modes below).
+note Uses: tests/drv/hostile.om (the refusal cases), the interop and speed drivers, and mailhand's fake IMAP/SMTP
+note servers (ot_ts_load, ot_ts_accept, then ot_tl_read / ot_tl_write / ot_tl_close as for a client).
+global ot_ts_v ulong 32
+global ot_ts_chain uchar 1048576
+global ot_ts_cl ulong 16
+global ot_ts_n uchar 1024
+global ot_ts_d uchar 1024
+global ot_ts_ob uchar 4194304
+global ot_ts_cpub uchar 32
+global ot_ts_buf uchar 1048576
+text ot_ts_t_mod "modulus:"
+text ot_ts_t_pexp "privateExponent:"
+text ot_ts_t_cv "TLS 1.3, server CertificateVerify"
+text ot_ts_t_hrr "HelloRetryRequest"
+note ot_ts_v: 0 mode, 1 forced suite (0 = server preference), 2 certificates, 3 modulus bytes, 4 output length,
+note 5 fragment size, 6 client offered x25519 share at (position), 7 suite chosen, 8 hostile action done,
+note 9 records seen after the hostile action that were not alerts (plaintext evidence), 10 ALPN position+1, 11 ALPN len
+const OT_TS_OK ulong 0
+const OT_TS_BADFIN ulong 1
+const OT_TS_BADCV ulong 2
+const OT_TS_DOWNGRADE ulong 3
+const OT_TS_HRR ulong 4
+const OT_TS_ZEROKEY ulong 5
+const OT_TS_UNSOLEXT ulong 6
+const OT_TS_PLAINHS ulong 7
+const OT_TS_TRUNC ulong 8
+const OT_TS_OVERSIZE ulong 9
+const OT_TS_ALERTS ulong 10
+const OT_TS_RENEG ulong 11
+const OT_TS_BADMAC ulong 12
+const OT_TS_KEYUPD ulong 13
+const OT_TS_HSTRUNC ulong 14
+const OT_TS_HSOVER ulong 15
+const OT_TS_EARLYEOF ulong 16
+const OT_TS_NOCLOSE ulong 17
+const OT_TS_BADSID ulong 18
+const OT_TS_PKCS1CV ulong 19
+const OT_TS_SENT13 ulong 20
+const OT_TS_BIGCERT ulong 21
+
+note ======== loading the certificate chain (DER files) and the RSA key (openssl text dump) ========
+fn ot_ts_readfile path view uchar * to long
+fd = fopen path 0 len path 0 0
+if lt fd 0
+ret -1
+end
+n = ulong 0
+while lt n len ot_ts_buf bound 9223372036854775807
+k = read int fd ot_ts_buf n sub len ot_ts_buf n
+if eq k -4
+continue
+end
+if le k 0
+break
+end
+n = add n ulong k
+end
+z = fclose int fd
+ret long n
+end
+fn ot_ts_addcert path view uchar * to bool
+n = ot_ts_readfile path
+if le n 0
+ret false
+end
+c = get ot_ts_v 2
+o = ulong 0
+for i ulong c
+o = add o get ot_ts_cl i
+end
+for i ulong ulong n
+put ot_ts_chain add o i get ot_ts_buf i
+end
+put ot_ts_cl c ulong n
+put ot_ts_v 2 add c 1
+ret true
+end
+fn ot_ts_hexv c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+if and ge c 97 le c 102
+ret add 10 ulong sub c 97
+end
+ret 16
+end
+note the hex block after label (lines of "xx:xx:..."), leading zero bytes dropped, into ot_ts_n (which 0) or ot_ts_d (1)
+fn ot_ts_block n ulong label view uchar * which ulong to ulong
+p = ot_ts_findlab n label
+if eq p 0
+ret 0
+end
+put ot_ts_v 12 0
+while lt add p 1 n bound 9223372036854775807
+if eq get ot_ts_buf p 10
+if ne get ot_ts_buf add p 1 32
+break
+end
+end
+if ot_ts_pair p which
+p = add p 2
+else
+p = add p 1
+end
+end
+ret get ot_ts_v 12
+end
+note the position after the first occurrence of label in ot_ts_buf[0, n), or 0
+fn ot_ts_findlab n ulong label view uchar * to ulong
+m = len label
+p = ulong 0
+while lt add p m n bound 9223372036854775807
+hit = true
+for i ulong m
+if ne get ot_ts_buf add p i get label i
+hit = false
+break
+end
+end
+if hit
+ret add p m
+end
+p = add p 1
+end
+ret 0
+end
+note one hex pair at p into the next byte (leading zero bytes dropped); false when p is not a hex pair
+fn ot_ts_pair p ulong which ulong to bool
+hi = ot_ts_hexv get ot_ts_buf p
+lo = ot_ts_hexv get ot_ts_buf add p 1
+if or ge hi 16 ge lo 16
+ret false
+end
+b = add mul hi 16 lo
+k = get ot_ts_v 12
+if and eq k 0 eq b 0
+ret true
+end
+ot_ts_put which k uchar b
+put ot_ts_v 12 add k 1
+ret true
+end
+fn ot_ts_put which ulong k ulong b uchar to void
+if eq which 0
+put ot_ts_n k b
+else
+put ot_ts_d k b
+end
+end
+note load: chain = DER file paths separated by ',' (leaf first), key = the openssl rsa -text dump
+fn ot_ts_load chain view uchar * key view uchar * to bool
+put ot_ts_v 2 0
+s = ulong 0
+for i ulong add len chain 1
+brk = true
+if lt i len chain
+brk = eq get chain i 44
+end
+if brk
+if not ot_ts_addpart chain s sub i s
+ret false
+end
+s = add i 1
+end
+end
+ret ot_ts_loadkey key
+end
+fn ot_ts_addpart chain view uchar * s ulong l ulong to bool
+if or eq l 0 gt l 4096
+ret false
+end
+pb = new uchar 4096 0
+for j ulong l
+put pb j get chain add s j
+end
+ret ot_ts_addcert part pb 0 l
+end
+fn ot_ts_loadkey key view uchar * to bool
+n = ot_ts_readfile key
+if le n 0
+ret false
+end
+nb = ot_ts_block ulong n ot_ts_t_mod 0
+db = ot_ts_block ulong n ot_ts_t_pexp 1
+if or eq nb 0 gt db nb
+ret false
+end
+note right-align d to the modulus length
+if lt db nb
+sh = sub nb db
+for i ulong db
+j = sub sub db 1 i
+put ot_ts_d add j sh get ot_ts_d j
+end
+for i ulong sh
+put ot_ts_d i 0
+end
+end
+put ot_ts_v 3 nb
+put ot_ts_v 5 16384
+ret true
+end
+fn ot_ts_mode m ulong suite ulong frag ulong to void
+put ot_ts_v 0 m
+put ot_ts_v 1 suite
+if gt frag 0
+put ot_ts_v 5 frag
+end
+end
+
+note ======== output buffering of handshake messages (sent as records of the fragment size) ========
+fn ot_ts_msg tr edit shactx t ulong b view uchar * to void
+n = len b
+put ot_tl_v OT_TL_HTYP t
+put ot_tl_v OT_TL_HLEN n
+for i ulong n bound 16777215
+put ot_tl_hm i get b i
+end
+ot_tl_tradd tr
+o = get ot_ts_v 4
+put ot_ts_ob o uchar t
+put ot_ts_ob add o 1 uchar shr n 16
+put ot_ts_ob add o 2 uchar and shr n 8 255
+put ot_ts_ob add o 3 uchar and n 255
+for i ulong n bound 16777215
+put ot_ts_ob add add o 4 i get b i
+end
+put ot_ts_v 4 add add o 4 n
+end
+fn ot_ts_flush to bool
+n = get ot_ts_v 4
+f = get ot_ts_v 5
+c = new uchar 16384 0
+p = ulong 0
+while lt p n bound 9223372036854775807
+m = sub n p
+if gt m f
+m = f
+end
+for i ulong m
+put c i get ot_ts_ob add p i
+end
+if not ot_tl_wrec 22 part c 0 m
+ret false
+end
+p = add p m
+end
+put ot_ts_v 4 0
+ret true
+end
+
+note ======== ClientHello ========
+note find the x25519 key share and ALPN; choose the suite; 0 or a nonzero failure
+fn ot_ts_ch to ulong
+n = get ot_tl_v OT_TL_HLEN
+if lt n 39
+ret 1
+end
+sl = ot_tl_h8 34
+for i ulong sl
+put ot_tl_sid i get ot_tl_hm add 35 i
+end
+put ot_tl_v OT_TL_SIDN sl
+p = add 35 sl
+cl = ot_tl_h16 p
+c = ot_ts_suite add p 2 cl
+if eq c 0
+ret 2
+end
+put ot_ts_v 7 c
+p = add add p 2 cl
+p = add add p 1 ot_tl_h8 p
+e = add add p 2 ot_tl_h16 p
+p = add p 2
+put ot_ts_v 6 0
+put ot_ts_v 10 0
+while lt p e bound 65536
+t = ot_tl_h16 p
+l = ot_tl_h16 add p 2
+if eq t 51
+ot_ts_keyshare add p 4 l
+end
+if eq t 16
+put ot_ts_v 10 add add p 7 1
+put ot_ts_v 11 ot_tl_h8 add p 6
+end
+p = add add p 4 l
+end
+if eq get ot_ts_v 6 0
+ret 3
+end
+ret 0
+end
+fn ot_ts_keyshare p ulong l ulong to void
+q = add p 2
+e = add p l
+while lt add q 4 e bound 65536
+g = ot_tl_h16 q
+kl = ot_tl_h16 add q 2
+if and eq g 29 eq kl 32
+put ot_ts_v 6 add q 4
+end
+q = add add q 4 kl
+end
+end
+fn ot_ts_suite p ulong n ulong to ulong
+f = get ot_ts_v 1
+for k ulong 2
+want = ulong 4867
+if eq k 1
+want = 4865
+end
+if gt f 0
+want = f
+end
+for i ulong div n 2
+if eq ot_tl_h16 add p mul i 2 want
+ret want
+end
+end
+end
+ret 0
+end
+
+note ======== ServerHello ========
+fn ot_ts_sh tr edit shactx pub view uchar 32 to bool
+b = new uchar 256 0
+m = get ot_ts_v 0
+put b 0 3
+put b 1 3
+r = new uchar 32 0
+ok = ot_tl_hk_random r
+for i ulong 32
+put b add 2 i get r i
+end
+if eq m OT_TS_HRR
+ot_ts_hrrrand b
+end
+if or eq m OT_TS_DOWNGRADE eq m OT_TS_SENT13
+put b 26 68
+put b 27 79
+put b 28 87
+put b 29 78
+put b 30 71
+put b 31 82
+put b 32 68
+put b 33 1
+end
+sl = get ot_tl_v OT_TL_SIDN
+put b 34 uchar sl
+for i ulong sl
+put b add 35 i get ot_tl_sid i
+end
+if and eq m OT_TS_BADSID gt sl 0
+put b 35 xor get b 35 1
+put ot_ts_v 8 1
+end
+p = add 35 sl
+s = get ot_ts_v 7
+if eq m OT_TS_DOWNGRADE
+s = 49199
+end
+put b p uchar shr s 8
+put b add p 1 uchar and s 255
+put b add p 2 0
+p = add p 3
+if eq m OT_TS_DOWNGRADE
+put b p 0
+put b add p 1 0
+p = add p 2
+else
+p = ot_ts_shext b p pub
+end
+ot_ts_msg tr 2 part b 0 p
+ret ot_ts_flush
+end
+fn ot_ts_shext b edit uchar 256 p ulong pub view uchar 32 to ulong
+put b p 0
+put b add p 1 46
+q = add p 2
+put b q 0
+put b add q 1 43
+put b add q 2 0
+put b add q 3 2
+put b add q 4 3
+put b add q 5 4
+q = add q 6
+put b q 0
+put b add q 1 51
+put b add q 2 0
+put b add q 3 36
+put b add q 4 0
+put b add q 5 29
+put b add q 6 0
+put b add q 7 32
+for i ulong 32
+put b add add q 8 i get pub i
+end
+ret add q 40
+end
+note derived here independently of the client's constants: SHA-256 of the ASCII text
+fn ot_ts_hrrrand b edit uchar 256 to void
+d = new uchar 32 0
+sha256_hash ot_ts_t_hrr d
+for i ulong 32
+put b add 2 i get d i
+end
+end
+
+note ======== the server handshake ========
+fn ot_ts_accept fd int to int
+ot_tl_init
+for i ulong 64
+if and ne i OT_TL_DL ne i OT_TL_DLSET
+put ot_tl_v i 0
+end
+end
+put ot_tl_v OT_TL_FD ulong fd
+put ot_tl_v OT_TL_ST OT_TL_HS
+put ot_tl_v OT_TL_RSL 16384
+put ot_ts_v 4 0
+put ot_ts_v 8 0
+c = ot_ts_hand
+k = scrub 1048576
+if ne c 0
+note tests drain the socket after a refusal, so the descriptor stays open here (the driver closes it)
+put ot_tl_v OT_TL_ERR c
+put ot_tl_v OT_TL_ST OT_TL_FAILED
+ret int c
+end
+put ot_tl_v OT_TL_ST OT_TL_OPEN
+ret 0
+end
+fn ot_ts_hand to ulong
+sk = new uchar 640 0
+tr = new uchar 104 0
+sha256_init tr
+r = ot_tl_rdhs
+if ne r 1
+ret 5
+end
+ot_tl_tradd tr
+c = ot_ts_ch
+if ne c 0
+ret 10
+end
+c = ot_ts_keys tr sk
+if ne c 0
+ret c
+end
+m = get ot_ts_v 0
+if or or eq m OT_TS_DOWNGRADE eq m OT_TS_HRR eq m OT_TS_EARLYEOF
+put ot_ts_v 8 1
+ret 0
+end
+c = ot_ts_flight tr sk
+if ne c 0
+ret c
+end
+ret ot_ts_cfin tr sk
+end
+note key exchange and ServerHello; handshake keys in both directions
+fn ot_ts_keys tr edit shactx sk edit uchar 640 to ulong
+priv = new uchar 32 0
+pub = new uchar 32 0
+cp = new uchar 32 0
+dh = new uchar 64 0
+if not ot_tl_hk_random priv
+ret 19
+end
+ot_x25_base pub priv
+o = get ot_ts_v 6
+for i ulong 32
+put cp i get ot_tl_hm add o i
+end
+d = new uchar 32 0
+ot_x25_mul d priv cp
+for i ulong 32
+put dh i get d i
+put d i 0
+put priv i 0
+end
+if eq get ot_ts_v 0 OT_TS_ZEROKEY
+for i ulong 32
+put pub i 0
+end
+end
+if not ot_ts_sh tr pub
+ret 23
+end
+if eq get ot_ts_v 0 OT_TS_EARLYEOF
+ret 0
+end
+if gt get ot_tl_v OT_TL_SIDN 0
+ok = ot_tl_ccs
+end
+s = get ot_ts_v 7
+put ot_tl_v OT_TL_SUITE s
+put ot_tl_v OT_TL_AEAD 3
+put ot_tl_v OT_TL_KLEN 32
+if eq s 4865
+put ot_tl_v OT_TL_AEAD 1
+put ot_tl_v OT_TL_KLEN 16
+end
+c2 = ot_tl_hsec tr sk dh
+ot_tl_zero64 dh
+if ne c2 0
+ret ulong c2
+end
+note ot_tl_hsec set read = server hs (client view); swap for the server
+x = new uchar 64 0
+ot_tl_sk sk OT_TL_K_CHS x
+ok = ot_tl_keys 0 x
+ot_tl_sk sk OT_TL_K_SHS x
+ok = ot_tl_keys 1 x
+ot_tl_zero64 x
+put ot_tl_v OT_TL_CCS 1
+ret 0
+end
+note EncryptedExtensions, Certificate, CertificateVerify, Finished (with the hostile variants)
+fn ot_ts_flight tr edit shactx sk edit uchar 640 to ulong
+m = get ot_ts_v 0
+if or eq m OT_TS_HSTRUNC eq m OT_TS_HSOVER
+ot_ts_hostile
+ret 0
+end
+if eq m OT_TS_PLAINHS
+put ot_tl_v OT_TL_WENC 0
+put ot_ts_v 8 1
+end
+ot_ts_ee tr
+if eq get ot_ts_v 0 OT_TS_BIGCERT
+ot_ts_bigcert tr
+else
+if not ot_ts_cert tr
+ret 20
+end
+end
+if not ot_ts_cv tr
+ret 20
+end
+ot_ts_fin tr sk
+if not ot_ts_flush
+ret 23
+end
+ot_ts_appsw tr sk
+ret 0
+end
+fn ot_ts_ee tr edit shactx to void
+b = new uchar 300 0
+p = ulong 2
+an = get ot_ts_v 11
+if gt get ot_ts_v 10 0
+put b 2 0
+put b 3 16
+put b 4 0
+put b 5 uchar add an 3
+put b 6 0
+put b 7 uchar add an 1
+put b 8 uchar an
+a = sub get ot_ts_v 10 1
+for i ulong an
+put b add 9 i get ot_tl_hm add a i
+end
+p = add 9 an
+end
+if eq get ot_ts_v 0 OT_TS_UNSOLEXT
+put b p 255
+put b add p 1 0
+put b add p 2 0
+put b add p 3 0
+p = add p 4
+put ot_ts_v 8 1
+end
+put b 0 uchar shr sub p 2 8
+put b 1 uchar and sub p 2 255
+ot_ts_msg tr 8 part b 0 p
+end
+note one certificate entry of 1000001 zero bytes (a length past a for-loop's default pass guard, below the 1 MiB
+note entry limit): the client must refuse it with a defined error, not stop with a trap
+fn ot_ts_bigcert tr edit shactx to void
+b = new uchar 1000016 0
+l = ulong 1000001
+t = add l 5
+put b 1 uchar shr t 16
+put b 2 uchar and shr t 8 255
+put b 3 uchar and t 255
+put b 4 uchar shr l 16
+put b 5 uchar and shr l 8 255
+put b 6 uchar and l 255
+put ot_ts_v 8 1
+ot_ts_msg tr 11 part b 0 add 4 t
+end
+fn ot_ts_cert tr edit shactx to bool
+c = get ot_ts_v 2
+tot = ulong 0
+for i ulong c
+tot = add add tot get ot_ts_cl i 5
+end
+b = new uchar 65536 0
+if gt add tot 4 65536
+ret false
+end
+put b 0 0
+put b 1 uchar shr tot 16
+put b 2 uchar and shr tot 8 255
+put b 3 uchar and tot 255
+p = ulong 4
+o = ulong 0
+for i ulong c
+l = get ot_ts_cl i
+p = ot_ts_entry b p o l
+o = add o l
+end
+ot_ts_msg tr 11 part b 0 p
+ret true
+end
+note one CertificateEntry: 24-bit length, the DER at ot_ts_chain[o, o+l), no extensions; the next position
+fn ot_ts_entry b edit uchar 65536 p ulong o ulong l ulong to ulong
+put b p uchar shr l 16
+put b add p 1 uchar and shr l 8 255
+put b add p 2 uchar and l 255
+for j ulong l
+put b add add p 3 j get ot_ts_chain add o j
+end
+q = add add p 3 l
+put b q 0
+put b add q 1 0
+ret add q 2
+end
+note CertificateVerify, rsa_pss_rsae_sha256 (RFC 8446 4.4.3, RFC 8017 9.1.1 EMSA-PSS-ENCODE, salt = 32 random bytes)
+fn ot_ts_cv tr edit shactx to bool
+th = new uchar 64 0
+ot_tl_trhash tr th
+msg = new uchar 130 0
+for i ulong 64
+put msg i 32
+end
+for i ulong len ot_ts_t_cv
+put msg add 64 i get ot_ts_t_cv i
+end
+for i ulong 32
+put msg add 98 i get th i
+end
+mh = new uchar 32 0
+sha256_hash msg mh
+nb = get ot_ts_v 3
+em = new uchar 1024 0
+pk1 = eq get ot_ts_v 0 OT_TS_PKCS1CV
+if pk1
+ot_ts_pkcs1 mh part em 0 nb
+put ot_ts_v 8 1
+else
+if not ot_ts_pss mh part em 0 nb
+ret false
+end
+end
+if not ot_ts_rsa part em 0 nb
+ret false
+end
+b = new uchar 1100 0
+put b 0 8
+put b 1 4
+if pk1
+put b 0 4
+put b 1 1
+end
+put b 2 uchar shr nb 8
+put b 3 uchar and nb 255
+for i ulong nb
+put b add 4 i get em i
+end
+if eq get ot_ts_v 0 OT_TS_BADCV
+put b 40 xor get b 40 1
+put ot_ts_v 8 1
+end
+ot_ts_msg tr 15 part b 0 add 4 nb
+ret true
+end
+note EMSA-PKCS1-v1_5 with SHA-256 (RFC 8017 9.2): 00 01 FF.. 00 DigestInfo hash; for the scheme-refusal case only
+fn ot_ts_pkcs1 mh view uchar 32 em edit uchar * to void
+di = new uchar 19 0
+put di 0 48
+put di 1 49
+put di 2 48
+put di 3 13
+put di 4 6
+put di 5 9
+put di 6 96
+put di 7 134
+put di 8 72
+put di 9 1
+put di 10 101
+put di 11 3
+put di 12 4
+put di 13 2
+put di 14 1
+put di 15 5
+put di 16 0
+put di 17 4
+put di 18 32
+n = len em
+put em 0 0
+put em 1 1
+ps = sub sub n 51 3
+for i ulong ps
+put em add 2 i 255
+end
+put em add 2 ps 0
+for i ulong 19
+put em add add 3 ps i get di i
+end
+for i ulong 32
+put em add add 22 ps i get mh i
+end
+end
+fn ot_ts_pss mh view uchar 32 em edit uchar * to bool
+n = len em
+if lt n 66
+ret false
+end
+salt = new uchar 32 0
+ok = ot_tl_hk_random salt
+mp = new uchar 72 0
+for i ulong 32
+put mp add 8 i get mh i
+put mp add 40 i get salt i
+end
+h = new uchar 32 0
+sha256_hash mp h
+dl = sub sub n 32 1
+db = new uchar 1024 0
+put db sub sub dl 32 1 1
+for i ulong 32
+put db add sub dl 32 i get salt i
+end
+mask = new uchar 1024 0
+ot_rsa_mgf1 0 h part mask 0 dl
+for i ulong dl
+put em i xor get db i get mask i
+end
+put em 0 and get em 0 127
+for i ulong 32
+put em add dl i get h i
+end
+put em sub n 1 188
+ret true
+end
+fn ot_ts_rsa em edit uchar * to bool
+nb = get ot_ts_v 3
+n = new uchar 1024 0
+d = new uchar 1024 0
+for i ulong nb
+put n i get ot_ts_n i
+put d i get ot_ts_d i
+end
+ret ot_bn_modexp part n 0 nb part d 0 nb em
+end
+fn ot_ts_fin tr edit shactx sk edit uchar 640 to void
+th = new uchar 64 0
+ot_tl_trhash tr th
+b = new uchar 64 0
+vd = new uchar 64 0
+ot_tl_sk sk OT_TL_K_SHS b
+ok = ot_tl_vdata b th vd
+if eq get ot_ts_v 0 OT_TS_BADFIN
+put vd 3 xor get vd 3 128
+put ot_ts_v 8 1
+end
+ot_ts_msg tr 20 part vd 0 32
+end
+note after the flight: application secrets; the server writes with the server application keys at once and reads
+note the client's handshake keys until the client's Finished (ot_tl_appkeys sets the client's view, swapped here)
+fn ot_ts_appsw tr edit shactx sk edit uchar 640 to void
+c = ot_tl_appkeys tr sk
+x = new uchar 64 0
+ot_tl_sk sk OT_TL_K_SAP x
+ok = ot_tl_keys 1 x
+ot_tl_sk sk OT_TL_K_CHS x
+ok = ot_tl_keys 0 x
+ot_tl_zero64 x
+end
+fn ot_ts_cfin tr edit shactx sk edit uchar 640 to ulong
+put ot_tl_v OT_TL_CCS 1
+r = ot_tl_rdhs
+if ne r 20
+ret 5
+end
+th = new uchar 64 0
+for i ulong 64
+put th i get sk add OT_TL_K_TH i
+end
+note the client's Finished covers the transcript through the server Finished (no client Certificate here)
+b = new uchar 64 0
+vd = new uchar 64 0
+ot_tl_sk sk OT_TL_K_CHS b
+ok = ot_tl_vdata b th vd
+for i ulong 32
+if ne get vd i get ot_tl_hm i
+ret 17
+end
+end
+ot_tl_tradd tr
+x = new uchar 64 0
+ot_tl_sk sk OT_TL_K_CAP x
+ok = ot_tl_keys 0 x
+ot_tl_zero64 x
+put ot_tl_v OT_TL_CCS 0
+ret 0
+end
+
+note ======== after the handshake: hostile actions ========
+fn ot_ts_raw b view uchar * to bool
+ret ot_tl_sendall b
+end
+fn ot_ts_hostile to void
+m = get ot_ts_v 0
+put ot_ts_v 8 1
+b = new uchar 16700 0
+a = new uchar 2 0
+h = new uchar 8 0
+if or eq m OT_TS_TRUNC eq m OT_TS_HSTRUNC
+put b 0 23
+put b 1 3
+put b 2 3
+put b 3 0
+put b 4 100
+ok = ot_ts_raw part b 0 55
+z = shutdown ot_tl_fd 1
+end
+if or eq m OT_TS_OVERSIZE eq m OT_TS_HSOVER
+put b 0 23
+put b 1 3
+put b 2 3
+put b 3 65
+put b 4 1
+ok = ot_ts_raw part b 0 16646
+end
+if eq m OT_TS_ALERTS
+note warning-level user_canceled alerts
+put a 0 1
+put a 1 90
+for i ulong 1000
+ok = ot_tl_wrec 21 a
+end
+end
+if eq m OT_TS_RENEG
+note a HelloRequest (type 0, empty): renegotiation does not exist in TLS 1.3
+put h 0 0
+ok = ot_tl_wrec 22 part h 0 4
+end
+if eq m OT_TS_BADMAC
+ot_ts_badmac
+end
+end
+fn ot_ts_badmac to void
+d = new uchar 32 65
+ok = ot_tl_wrec23x d
+end
+note an application_data record with one ciphertext bit flipped
+fn ot_tl_wrec23x d view uchar 32 to bool
+wb = new uchar 16645 0
+for i ulong 32
+put wb add 5 i get d i
+end
+put wb 37 23
+put wb 0 23
+put wb 1 3
+put wb 2 3
+put wb 3 0
+put wb 4 49
+ok = ot_tl_seal wb 49
+put ot_tl_v OT_TL_WSEQ add get ot_tl_v OT_TL_WSEQ 1
+put wb 10 xor get wb 10 4
+ret ot_tl_sendall part wb 0 54
+end
+note read what the client sends after a hostile action until it closes: count records that are not alerts
+note (a plaintext alert is 2 bytes, a protected alert 19); any other record is evidence of data sent after a refusal
+fn ot_ts_drain to ulong
+rb = new uchar 16645 0
+bad = ulong 0
+while true bound 100000
+n = ot_tl_rdrec rb
+if lt n 0
+break
+end
+t = get rb 0
+if not or and eq t 21 eq n 2 and eq t 23 eq n 19
+bad = add bad 1
+end
+end
+put ot_ts_v 9 bad
+ret bad
+end

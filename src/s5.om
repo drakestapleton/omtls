@@ -1,0 +1,194 @@
+note omtls SHA-384 / SHA-512 driver layer (FIPS 180-4) and the one-shot ot_hash dispatch.
+note Context c (ulong 32): 0..7 chaining value, 8..23 the pending block as 16 big-endian words (bytes past the
+note pending count are zero), 24 bytes absorbed (mod 2^64), 25 digest length (48 SHA-384, 64 SHA-512), 26..31 zero.
+note Branches and indices here depend only on lengths and counts; message and state bytes only flow through
+note arithmetic and the CT core.
+fn ot_s5_ins c edit ulong 32 k ulong v uchar to void
+wi = add 8 shr k 3
+x = shl ulong v shl sub 7 and k 7 3
+put c wi or get c wi x
+end
+fn ot_s5_wd d view uchar * p ulong m edit ulong 16 to void
+for i ulong 16 unroll
+v = ulong 0
+for j ulong 8 unroll
+v = or shl v 8 ulong get d add p add mul i 8 j
+end
+put m i v
+end
+end
+fn ot_s5_z8 a edit ulong 8 to void
+for i ulong 8 unroll
+put a i 0
+end
+end
+fn ot_s5_z16 a edit ulong 16 to void
+for i ulong 16 unroll
+put a i 0
+end
+end
+fn ot_s5_z80 a edit ulong 80 to void
+for i ulong 80
+put a i 0
+end
+end
+note Hash the full pending block of c into h and clear it.
+fn ot_s5_flush c edit ulong 32 h edit ulong 8 m edit ulong 16 w edit ulong 80 to void
+for i ulong 16 unroll
+put m i get c add 8 i
+put c add 8 i 0
+end
+ot_s5_blk h m w
+end
+export fn ot_s5_init c edit ulong 32 is384 bool to void
+h = new ulong 8 0
+for i ulong 32 unroll
+put c i 0
+end
+if is384
+ot_s5_iv3 h
+put c 25 48
+else
+ot_s5_iv5 h
+put c 25 64
+end
+for i ulong 8 unroll
+put c i get h i
+end
+end
+export fn ot_s5_update c edit ulong 32 d view uchar * to void
+h = new ulong 8 0
+m = new ulong 16 0
+w = new ulong 80 0
+for i ulong 8 unroll
+put h i get c i
+end
+n = len d
+k = and get c 24 127
+p = ulong 0
+if gt k 0
+while and lt p n lt k 128 bound 128
+ot_s5_ins c k get d p
+k = add k 1
+p = add p 1
+end
+if eq k 128
+ot_s5_flush c h m w
+k = 0
+end
+end
+while ge sub n p 128 bound 9223372036854775807
+ot_s5_wd d p m
+ot_s5_blk h m w
+p = add p 128
+end
+while lt p n bound 128
+ot_s5_ins c k get d p
+k = add k 1
+p = add p 1
+end
+put c 24 add get c 24 n
+for i ulong 8 unroll
+put c i get h i
+end
+ot_s5_z8 h
+ot_s5_z16 m
+ot_s5_z80 w
+end
+note Pad (0x80, zeros, 128-bit big-endian bit length) and write the digest; c is not changed.
+export fn ot_s5_final c view ulong 32 o edit uchar 64 to void
+h = new ulong 8 0
+m = new ulong 16 0
+w = new ulong 80 0
+for i ulong 8 unroll
+put h i get c i
+end
+for i ulong 16 unroll
+put m i get c add 8 i
+end
+cnt = get c 24
+k = and cnt 127
+wi = shr k 3
+x = shl sub 7 and k 7 3
+x = shl ulong 128 x
+put m wi or get m wi x
+if gt k 111
+ot_s5_blk h m w
+ot_s5_z16 m
+end
+put m 14 shr cnt 61
+put m 15 shl cnt 3
+ot_s5_blk h m w
+for j ulong 8 unroll
+for i ulong 8 unroll
+put o add mul j 8 i ot_ct_lo8 shr get h j sub 56 mul i 8
+end
+end
+if eq get c 25 48
+for i ulong 16 unroll
+put o add 48 i 0
+end
+end
+ot_s5_z8 h
+ot_s5_z16 m
+ot_s5_z80 w
+end
+export fn ot_sha384 d view uchar * o edit uchar 48 to void
+c = new ulong 32 0
+t = new uchar 64 0
+ot_s5_init c true
+ot_s5_update c d
+ot_s5_final c t
+for i ulong 48 unroll
+put o i get t i
+end
+for i ulong 64 unroll
+put t i 0
+end
+for i ulong 32 unroll
+put c i 0
+end
+end
+export fn ot_sha512 d view uchar * o edit uchar 64 to void
+c = new ulong 32 0
+ot_s5_init c false
+ot_s5_update c d
+ot_s5_final c o
+for i ulong 32 unroll
+put c i 0
+end
+end
+note One-shot hash: alg 0 SHA-256 (vendored), 1 SHA-384, 2 SHA-512. Gives the digest length and zeroes o past it;
+note an unknown alg gives 0 with o all zero.
+export fn ot_hash alg ulong d view uchar * o edit uchar 64 to ulong
+t = new uchar 32 0
+c = new ulong 32 0
+if eq alg 0
+sha256_hash d t
+for i ulong 64 unroll
+put o i 0
+end
+for i ulong 32 unroll
+put o i get t i
+put t i 0
+end
+ret 32
+end
+if eq alg 1
+ot_s5_init c true
+ot_s5_update c d
+ot_s5_final c o
+for i ulong 32 unroll
+put c i 0
+end
+ret 48
+end
+if eq alg 2
+ot_sha512 d o
+ret 64
+end
+for i ulong 64 unroll
+put o i 0
+end
+ret 0
+end

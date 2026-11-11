@@ -1,0 +1,403 @@
+note SPDX-License-Identifier: Apache-2.0
+note tests/drv/x509.om: ot_x5_ and ot_pk_tls cases. Arguments: case files ("--time" first: also print
+note one TIME line per trust-store load and per chain check). Paths are relative to the case file,
+note except those starting "/". Line forms:
+note   R <name> <expected ot_x5_roots result> <bundle>
+note   C <name> <expected code> <now> <host> <bundle> <leaf.der> [<cert.der> ...]
+note       (host "-" is the empty host; the bundle is reloaded only when it differs from the last one)
+note   V <name> OK|BAD <scheme (decimal)> <leaf.der> <message file> <signature file>
+note   P <name> OK|BAD <cert.der>   ot_x5_add alone: OK = the certificate parses
+note   Z <name> <now> <host> <bundle> <leaf.der> <issuer.der>: robustness: every strict prefix of the leaf is
+note       refused by ot_x5_add, and with each single byte of the leaf inverted ot_x5_add and ot_x5_check
+note       return (a trap fails the whole run)
+text ot_x5_ar "x509"
+text ot_x5_wR "R"
+text ot_x5_wC "C"
+text ot_x5_wV "V"
+text ot_x5_wP "P"
+text ot_x5_wZ "Z"
+text ot_x5_mA "a strict prefix was accepted"
+text ot_x5_wK "OK"
+text ot_x5_wX "BAD"
+text ot_x5_wT "--time"
+text ot_x5_m1 "wrong code "
+text ot_x5_m2 "accepted, expected BAD"
+text ot_x5_m3 "refused, expected OK"
+text ot_x5_m4 "malformed case line"
+text ot_x5_m5 "cannot read case file"
+text ot_x5_m6 "cannot read a file it names"
+text ot_x5_m7 "wrong trust-store load result "
+text ot_x5_m8 "trust store did not load: "
+text ot_x5_m9 "leaf SPKI not available"
+text ot_x5_t1 "TIME "
+text ot_x5_t2 " roots_ns="
+text ot_x5_t3 " certs="
+text ot_x5_t4 " check_ns="
+text ot_x5_t5 " not_loaded="
+note ot_x5_zrl: the bundle path loaded last (length in ot_x5_zrs 0), ot_x5_zrs 1 its load result + 8,
+note ot_x5_zrs 2 timing on
+global ot_x5_zrl uchar 4096
+global ot_x5_zrs ulong 3
+
+note ot_x5_zfp: the path of token k into ot_x5_zip; its length (absolute paths are not prefixed)
+fn ot_x5_zfp k ulong to ulong
+o = ot_x5_ztk k
+n = ot_x5_ztl k
+if eq get ot_x5_zib o 47
+if gt n 4000
+ret 0
+end
+for i ulong n bound 16777216
+put ot_x5_zip i get ot_x5_zib add o i
+end
+ret n
+end
+ret ot_x5_zipath k
+end
+
+note ot_x5_zload: the file of token k into b; its length or -1
+fn ot_x5_zload k ulong b edit uchar * to long
+n = ot_x5_zfp k
+if eq n 0
+ret -1
+end
+fd = fopen ot_x5_zip 0 n 0 0
+if lt fd 0
+ret -1
+end
+t = ulong 0
+while true bound 1000000
+r = read int fd b t sub len b t
+if lt r 0
+c = fclose int fd
+ret -1
+end
+if eq r 0
+break
+end
+t = add t ulong r
+if eq t len b
+c = fclose int fd
+ret -1
+end
+end
+c = fclose int fd
+ret long t
+end
+
+note ot_x5_zroots: load the bundle of token k unless it is the one loaded last; the load result
+fn ot_x5_zroots k ulong to long
+p = new uchar 4096 0
+n = ot_x5_zfp k
+if eq n 0
+ret -1
+end
+same = and eq n get ot_x5_zrs 0 gt get ot_x5_zrs 1 0
+if same
+for i ulong n bound 16777216
+if ne get ot_x5_zip i get ot_x5_zrl i
+same = false
+end
+end
+end
+if same
+ret sub long get ot_x5_zrs 1 8
+end
+for i ulong n bound 16777216
+put p i get ot_x5_zip i
+put ot_x5_zrl i get ot_x5_zip i
+end
+t0 = monons
+r = ot_x5_roots part p 0 n
+t1 = monons
+put ot_x5_zrs 0 n
+put ot_x5_zrs 1 ulong add r 8
+if gt get ot_x5_zrs 2 0
+ot_x5_ziw ot_x5_t1
+ot_x5_zitw 1
+ot_x5_ziw ot_x5_t2
+ot_x5_zil sub t1 t0
+ot_x5_ziw ot_x5_t3
+ot_x5_zil r
+ot_x5_ziw ot_x5_t5
+ot_x5_ziu get ot_x5_st 5
+ot_x5_ziw ot_x5_zsN
+end
+ret r
+end
+
+fn ot_x5_zR to void
+e = ot_x5_ztdec 2
+put ot_x5_zrs 0 0
+r = ot_x5_zroots 3
+if ne r e
+ot_x5_ziw ot_x5_zsF
+ot_x5_ziw ot_x5_ar
+ot_x5_ziw ot_x5_zsL
+ot_x5_ziu get ot_x5_zik 70
+ot_x5_ziw ot_x5_zsS
+ot_x5_zitw 1
+ot_x5_ziw ot_x5_zsC
+ot_x5_ziw ot_x5_m7
+ot_x5_zil r
+ot_x5_ziw ot_x5_zsN
+put ot_x5_zik 69 add get ot_x5_zik 69 1
+ret
+end
+ot_x5_zipass
+end
+
+note ot_x5_zcode: report a C case whose result r is not the expected one
+fn ot_x5_zcode r long to void
+put ot_x5_zik 69 add get ot_x5_zik 69 1
+ot_x5_ziw ot_x5_zsF
+ot_x5_ziw ot_x5_ar
+ot_x5_ziw ot_x5_zsL
+ot_x5_ziu get ot_x5_zik 70
+ot_x5_ziw ot_x5_zsS
+ot_x5_zitw 1
+ot_x5_ziw ot_x5_zsC
+ot_x5_ziw ot_x5_m1
+ot_x5_zil r
+ot_x5_ziw ot_x5_zsN
+end
+
+fn ot_x5_zC b edit uchar * to void
+if lt ot_x5_ztn 6
+ot_x5_zifail ot_x5_ar ot_x5_m4
+ret
+end
+x = ot_x5_ztdec 2
+now = ot_x5_ztdec 3
+r = ot_x5_zroots 5
+if lt r 0
+ot_x5_zifail ot_x5_ar ot_x5_m8
+ret
+end
+ot_x5_reset
+for k ulong sub ot_x5_ztn 6 bound 16777216
+n = ot_x5_zload add k 6 b
+if lt n 0
+ot_x5_zifail ot_x5_ar ot_x5_m6
+ret
+end
+a = ot_x5_add part b 0 ulong n
+end
+ot_x5_zhost b
+hl = ot_x5_ztl 4
+if ot_x5_zteq 4 ot_x5_zsm
+hl = 0
+end
+t0 = monons
+c = ot_x5_check part b 0 hl now
+t1 = monons
+if gt get ot_x5_zrs 2 0
+ot_x5_ziw ot_x5_t1
+ot_x5_zitw 1
+ot_x5_ziw ot_x5_t4
+ot_x5_zil sub t1 t0
+ot_x5_ziw ot_x5_zsN
+end
+if ne long c x
+ot_x5_zcode long c
+ret
+end
+ot_x5_zipass
+end
+
+note ot_x5_zhost: the host token into b[0 ..)
+fn ot_x5_zhost b edit uchar * to void
+o = ot_x5_ztk 4
+for i ulong ot_x5_ztl 4 bound 16777216
+put b i get ot_x5_zib add o i
+end
+end
+
+note ot_x5_zkey: the leaf file of token 4, loaded into b, through ot_x5_add, ot_x5_leafspki and ot_pk_tlskey
+fn ot_x5_zkey b edit uchar * to bool
+k = new uchar 65536 0
+n = ot_x5_zload 4 b
+if lt n 0
+ret false
+end
+ot_x5_reset
+a = ot_x5_add part b 0 ulong n
+kl = ot_x5_leafspki k
+if lt kl 0
+ret false
+end
+ret ot_pk_tlskey part k 0 ulong kl
+end
+
+note ot_x5_zcv: ot_pk_tls with the scheme of token 3
+fn ot_x5_zcv m view uchar * s view uchar * to bool
+ret ot_pk_tls ulong ot_x5_ztdec 3 m s
+end
+
+fn ot_x5_zV b edit uchar * to void
+m = new uchar 65536 0
+s = new uchar 8192 0
+if ne ot_x5_ztn 7
+ot_x5_zifail ot_x5_ar ot_x5_m4
+ret
+end
+ml = ot_x5_zload 5 m
+sl = ot_x5_zload 6 s
+if or lt ml 0 lt sl 0
+ot_x5_zifail ot_x5_ar ot_x5_m6
+ret
+end
+r = false
+if ot_x5_zkey b
+ml2 = ulong ml
+sl2 = ulong sl
+r = ot_x5_zcv part m 0 ml2 part s 0 sl2
+end
+if ot_x5_zteq 2 ot_x5_wK
+if eq r false
+ot_x5_zifail ot_x5_ar ot_x5_m3
+ret
+end
+else
+if r
+ot_x5_zifail ot_x5_ar ot_x5_m2
+ret
+end
+end
+ot_x5_zipass
+end
+
+fn ot_x5_zP b edit uchar * to void
+if ne ot_x5_ztn 4
+ot_x5_zifail ot_x5_ar ot_x5_m4
+ret
+end
+n = ot_x5_zload 3 b
+if lt n 0
+ot_x5_zifail ot_x5_ar ot_x5_m6
+ret
+end
+ot_x5_reset
+r = gt ot_x5_add part b 0 ulong n 0
+if ot_x5_zteq 2 ot_x5_wK
+if eq r false
+ot_x5_zifail ot_x5_ar ot_x5_m3
+ret
+end
+else
+if r
+ot_x5_zifail ot_x5_ar ot_x5_m2
+ret
+end
+end
+ot_x5_zipass
+end
+
+note ot_x5_zflip: the leaf in b[0 .. n) with byte k inverted, then the issuer file, then a check
+fn ot_x5_zflip b edit uchar * n ulong k ulong h view uchar * to void
+q = new uchar 65536 0
+m = ot_x5_zload 6 q
+put b k xor get b k 255
+ot_x5_reset
+a = ot_x5_add part b 0 n
+if ge m 0
+a = ot_x5_add part q 0 ulong m
+end
+c = ot_x5_check h ot_x5_ztdec 2
+put b k xor get b k 255
+end
+
+fn ot_x5_zZ b edit uchar * to void
+h = new uchar 256 0
+if ne ot_x5_ztn 7
+ot_x5_zifail ot_x5_ar ot_x5_m4
+ret
+end
+if lt ot_x5_zroots 4 0
+ot_x5_zifail ot_x5_ar ot_x5_m8
+ret
+end
+n = ot_x5_zload 5 b
+if lt n 0
+ot_x5_zifail ot_x5_ar ot_x5_m6
+ret
+end
+hl = ot_x5_ztl 3
+if gt hl 256
+ot_x5_zifail ot_x5_ar ot_x5_m4
+ret
+end
+o = ot_x5_ztk 3
+for i ulong hl bound 256
+put h i get ot_x5_zib add o i
+end
+for k ulong ulong n bound 16777216
+ot_x5_reset
+if gt ot_x5_add part b 0 k 0
+ot_x5_zifail ot_x5_ar ot_x5_mA
+ret
+end
+end
+for k ulong ulong n bound 16777216
+ot_x5_zflip b ulong n k part h 0 hl
+end
+ot_x5_zipass
+end
+
+fn ot_x5_zline b edit uchar * to void
+if ot_x5_zteq 0 ot_x5_wZ
+ot_x5_zZ b
+ret
+end
+if ot_x5_zteq 0 ot_x5_wP
+ot_x5_zP b
+ret
+end
+if ot_x5_zteq 0 ot_x5_wC
+ot_x5_zC b
+ret
+end
+if ot_x5_zteq 0 ot_x5_wR
+ot_x5_zR
+ret
+end
+if ot_x5_zteq 0 ot_x5_wV
+ot_x5_zV b
+ret
+end
+ot_x5_zifail ot_x5_ar ot_x5_m4
+end
+
+fn main to int
+b = new uchar 2097152 0
+a = ulong 1
+while lt long a argcnt bound 64
+k = argread a ot_x5_zip 0 4000
+if and eq k 6 eq a 1
+if ot_x5_zargt
+put ot_x5_zrs 2 1
+a = add a 1
+continue
+end
+end
+if eq ot_x5_ziread a false
+ot_x5_zifail ot_x5_ar ot_x5_m5
+else
+while ot_x5_ziline bound 1000000
+ot_x5_zline b
+end
+end
+a = add a 1
+end
+ret ot_x5_ziend ot_x5_ar
+end
+
+note ot_x5_zargt: ot_x5_zip holds "--time"
+fn ot_x5_zargt to bool
+for i ulong 6
+if ne get ot_x5_zip i get ot_x5_wT i
+ret false
+end
+end
+ret true
+end

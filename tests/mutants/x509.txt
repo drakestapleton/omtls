@@ -1,0 +1,11 @@
+skip_name_matching|src/x509.om|if eq ot_x5_nmok lf false|if eq lf add lf 1
+accept_expired|src/x509.om|ret le t get ot_x5_tm add mul r 2 1|ret true
+skip_issuer_signature|src/x509.om|s = ot_x5_sig get ot_x5_pth i get ot_x5_pth add i 1|s = ulong 0
+ignore_basic_constraints_ca|src/x509.om|if or eq ot_x5_has r 1 false eq ot_x5_has r 2 false|if eq ot_x5_has r 1 false
+ignore_path_len|src/x509.om|if gt sub i 1 ot_x5_g r 23|if eq r add r 1
+wildcard_in_any_label|src/x509.om|if ne ot_x5_low get ot_der_m add v i get ot_x5_hb add o i|if and ne get ot_der_m add v i 42 ne ot_x5_low get ot_der_m add v i get ot_x5_hb add o i
+skip_unknown_critical_refusal|src/x509.om|ot_x5_fl r 32|ot_x5_fl r 0
+root_store_optional_self_signed|src/x509.om|if lt x get ot_x5_st 0|if or lt x get ot_x5_st 0 ot_x5_iss x x
+ignore_name_constraints|src/x509.om|if eq ot_x5_ncok r lf false|if eq r add r 1
+skip_key_identifier_match|src/x509.om|if or eq a 0 eq b 0|if eq a a
+accept_generalizedtime_before_2050|src/x509.om|if and eq ot_der_tg 24 lt v 2524608000|if eq v add v 1

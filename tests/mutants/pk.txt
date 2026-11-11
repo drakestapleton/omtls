@@ -1,0 +1,12 @@
+rsa_sig_ge_n_skip|src/rsa.om|if ot_bn_ge ss cc|if false
+rsa_pkcs1_digest_only|src/rsa.om|ret ot_rsa_same em ex 0 k|ret ot_rsa_same em ex sub k hl k
+rsa_pss_trailer_skip|src/rsa.om|if ne get em sub add off el 1 188|if false
+rsa_pss_topbits_skip|src/rsa.om|if ne shr ulong get em off sub 8 get g 4 0|if false
+rsa_pss_separator_skip|src/rsa.om|if ne get db ps 1|if false
+rsa_pss_leading_byte_skip|src/rsa.om|if ne get em 0 0|if false
+rsa_even_e_accepted|src/rsa.om|if eq and get e sub len e 1 1 0|if false
+rsa_minbits_skip|src/rsa.om|if lt nb mb|if false
+rsa_siglen_skip|src/rsa.om|if or eq get ot_rsa_kv 0 0 ne len sig k|if eq get ot_rsa_kv 0 0
+rsa_e_below_n_skip|src/rsa.om|if ge ot_bn_cmp ee nn 512 0|if false
+bn_mont_no_final_subtraction|src/bn.om|if or ne get t get c 0 0 ot_bn_ge o c|if false
+bn_modexp_x_below_n_skip|src/bn.om|if ge ot_bn_cmp xx nn 512 0|if false

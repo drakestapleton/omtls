@@ -1,0 +1,168 @@
+# mv/cases.txt: omega-mv b2ad967e om/tls/test/x509/vectors/cases.txt C/P/V lines converted to omtls codes
+# (0 OK, 1 MALFORMED, 2 NAME_MISMATCH/NO_SAN/IP_HOST, 3 EXPIRED/NOT_YET_VALID, 4 UNKNOWN_ISSUER,
+# 5 BAD_SIGNATURE/ALG_MISMATCH, 6 NOT_CA/KEY_USAGE/PATH_LENGTH/EKU/NAME_CONSTRAINTS, 7 CRITICAL_EXT,
+# 8 WEAK_KEY/UNSUPPORTED_ALG; V: X509_OK -> OK, any error -> BAD). Disagreements with omtls rules:
+# CHANGED store_intermediate_anchor (omega-mv X509_ERR_UNKNOWN_ISSUER, omtls 0): any trust-store certificate is a trust anchor (RFC 5280 6.1.1 (d); brief: a path ends at a trust-store certificate)
+# CHANGED at_not_after (omega-mv X509_ERR_EXPIRED, omtls 0): validity is inclusive at both ends (RFC 5280 4.1.2.5: notAfter is the last valid instant)
+# CHANGED name_trailing_dot (omega-mv X509_ERR_NAME_MISMATCH, omtls 0): the brief removes one trailing dot from the host before matching
+# CHANGED self_signed_leaf (omega-mv X509_ERR_KEY_USAGE, omtls 4): path search precedes constraint checks; a self-signed leaf not in the store has no path
+# CHANGED name_constraints_critical (omega-mv X509_ERR_NAME_CONSTRAINTS, omtls 0): omtls implements dNSName nameConstraints and the name is permitted
+# CHANGED depth_8_intermediates (omega-mv X509_ERR_TOO_DEEP, omtls 0): no fixed depth limit in omtls
+# CHANGED leaf_is_ca (omega-mv X509_ERR_LEAF_IS_CA, omtls 0): not an omtls rule (a leaf with cA TRUE is not refused)
+# CHANGED rsassa_pss_key (omega-mv X509_ERR_UNSUPPORTED_ALG, omtls 0): omtls supports id-RSASSA-PSS keys (RFC 4055) for rsa_pss_pss_* and PSS certificate signatures
+# CHANGED alg_mismatch (omega-mv X509_ERR_ALG_MISMATCH, omtls 1): tbsCertificate.signature differing from signatureAlgorithm is a parsing rule here (code 1)
+# EXCLUDED eku_10001 (omega-mv X509_ERR_MALFORMED): no fixed list-length cap in omtls (the 16 MiB store is the only bound); 10001 OIDs parse
+# EXCLUDED san_10001 (omega-mv X509_ERR_MALFORMED): no fixed list-length cap in omtls; 10001 names parse
+# CHANGED leaf_too_big (omega-mv X509_ERR_MALFORMED, omtls 0): no fixed certificate size cap in omtls (the store is the only bound)
+# CHANGED name_constraints_noncritical (omega-mv X509_ERR_NAME_CONSTRAINTS, omtls 0): omtls implements dNSName nameConstraints and the name is permitted
+# CHANGED rsa_6144_leaf (omega-mv X509_ERR_WEAK_KEY, omtls 0): RSA moduli are accepted up to the 16384-bit limit of src/bn.om (no 4096-bit policy cap)
+# CHANGED rsa_e_2_32_plus_1_leaf (omega-mv X509_ERR_WEAK_KEY, omtls 0): any odd public exponent >= 3 is accepted (CONTRACT ot_rsa_key; no 2^32 cap)
+# CHANGED rsa_6144_intermediate (omega-mv X509_ERR_WEAK_KEY, omtls 0): RSA moduli are accepted up to the 16384-bit limit of src/bn.om
+# CHANGED rsa_e_2_32_plus_1_intermediate (omega-mv X509_ERR_WEAK_KEY, omtls 0): any odd public exponent >= 3 is accepted (CONTRACT ot_rsa_key)
+# CHANGED cv_rsa_6144 (omega-mv X509_ERR_WEAK_KEY, omtls OK): RSA moduli are accepted up to the 16384-bit limit of src/bn.om; the signature verifies
+# EXCLUDED unknown_critical_ext (omega-mv X509_ERR_CRITICAL_EXT): an unknown critical extension parses; it is refused at validation (code 7), covered by C lines
+# CHANGED ku_keycertsign_leaf (omega-mv X509_ERR_KEY_USAGE, omtls 0): not an omtls rule (the leaf needs digitalSignature when keyUsage is present; keyCertSign is not refused)
+# CHANGED leaf_no_aki (omega-mv X509_ERR_MALFORMED, omtls 0): not an omtls rule (AKI presence is a CA obligation, not checked)
+# CHANGED rsa_2052_bit_leaf (omega-mv X509_ERR_WEAK_KEY, omtls 0): a modulus need not be a whole number of octets of a multiple of 8 bits (only >= ot_rsa_minbits)
+# CHANGED intermediate_no_ski (omega-mv X509_ERR_MALFORMED, omtls 0): not an omtls rule (SKI presence is a CA obligation, not checked)
+C mv_rsa_good 0 1792972800 www.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_rsa_good_apex 0 1792972800 example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_rsa_good_case 0 1792972800 WWW.Example.TEST pki/storeR.pem pki/lR.der pki/intR.der
+C mv_rsa_sha384 0 1792972800 www.example.test pki/storeR.pem pki/lR384.der pki/intR.der
+C mv_rsa_sha512 0 1792972800 www.example.test pki/storeR.pem pki/lR512.der pki/intR.der
+C mv_rsa_no_ku_eku 0 1792972800 www.example.test pki/storeR.pem pki/lRmin.der pki/intR.der
+C mv_pss_sha256 0 1792972800 www.example.test pki/storeR.pem pki/lPSS256.der pki/intR.der
+C mv_pss_sha384_3072 0 1792972800 www.example.test pki/storeR.pem pki/lPSS384.der pki/intR.der
+C mv_pss_sha512_4096 0 1792972800 www.example.test pki/storeR.pem pki/lPSS512.der pki/intR.der
+C mv_pss_intermediate 0 1792972800 www.example.test pki/storeR.pem pki/lViaPSS.der pki/intPSS.der
+C mv_ec_p256 0 1792972800 www.example.test pki/storeE.pem pki/lE256.der pki/intE.der
+C mv_ec_p384_sha512_by_p256 0 1792972800 example.test pki/storeE.pem pki/lE384.der pki/intE.der
+C mv_ec_p384_direct 0 1792972800 www.example.test pki/storeE.pem pki/lE384b.der
+C mv_ec_p256_sha384 0 1792972800 www.example.test pki/storeE.pem pki/lEint.der pki/intE.der
+C mv_noncritical_unknown_ext 0 1792972800 www.example.test pki/storeR.pem pki/lNonCrit.der pki/intR.der
+C mv_store_same_name_two_keys 0 1792972800 www.example.test pki/storeDup.pem pki/lR.der pki/intR.der
+C mv_store_three_roots 0 1792972800 www.example.test pki/storeAll.pem pki/lR.der pki/intR.der
+C mv_store_three_roots_ec 0 1792972800 www.example.test pki/storeAll.pem pki/lE256.der pki/intE.der
+C mv_store_intermediate_anchor 0 1792972800 www.example.test pki/storeInt.pem pki/lR.der
+C mv_root_presented 0 1792972800 www.example.test pki/storeR.pem pki/lR.der pki/intR.der pki/rootR.der
+C mv_extra_unrelated_cert 0 1792972800 www.example.test pki/storeR.pem pki/lR.der pki/lE256.der pki/intR.der
+C mv_duplicate_intermediate 0 1792972800 www.example.test pki/storeR.pem pki/lR.der pki/intR.der pki/intR.der
+C mv_depth_7_intermediates 0 1792972800 www.example.test pki/storeR.pem pki/lD7.der pki/d7.der pki/d6.der pki/d5.der pki/d4.der pki/d3.der pki/d2.der pki/d1.der
+C mv_at_not_before 0 1767225600 www.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_before_not_before 3 1767225599 www.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_before_not_after 0 1798761599 www.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_at_not_after 0 1798761600 www.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_after_not_after 3 1798761601 www.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_expired_leaf 3 1792972800 www.example.test pki/storeR.pem pki/lExp.der pki/intR.der
+C mv_not_yet_valid_leaf 3 1792972800 www.example.test pki/storeR.pem pki/lNyv.der pki/intR.der
+C mv_utc_pivot_2049 3 1792972800 www.example.test pki/storeR.pem pki/l2050.der pki/intR.der
+C mv_expired_intermediate 3 1792972800 www.example.test pki/storeR.pem pki/lViaExp.der pki/intRexp.der
+C mv_name_other 2 1792972800 other.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_name_prefix 2 1792972800 wwww.example.test pki/storeR.pem pki/lR.der pki/intR.der
+C mv_name_suffix 2 1792972800 www.example.tes pki/storeR.pem pki/lR.der pki/intR.der
+C mv_name_trailing_dot 0 1792972800 www.example.test. pki/storeR.pem pki/lR.der pki/intR.der
+C mv_name_ipv4 2 1792972800 192.0.2.1 pki/storeR.pem pki/lR.der pki/intR.der
+C mv_name_ipv6 2 1792972800 ::1 pki/storeR.pem pki/lR.der pki/intR.der
+C mv_wildcard_ok 0 1792972800 a.wild.test pki/storeR.pem pki/lWild.der pki/intR.der
+C mv_wildcard_case 0 1792972800 ABC.Wild.TEST pki/storeR.pem pki/lWild.der pki/intR.der
+C mv_wildcard_bare_parent 2 1792972800 wild.test pki/storeR.pem pki/lWild.der pki/intR.der
+C mv_wildcard_two_labels 2 1792972800 a.b.wild.test pki/storeR.pem pki/lWild.der pki/intR.der
+C mv_wildcard_one_label_parent 2 1792972800 a.test pki/storeR.pem pki/lWild1.der pki/intR.der
+C mv_wildcard_partial 2 1792972800 foo.wild.test pki/storeR.pem pki/lPart.der pki/intR.der
+C mv_no_san 2 1792972800 lNoSAN pki/storeR.pem pki/lNoSAN.der pki/intR.der
+C mv_unknown_issuer_no_intermediate 4 1792972800 www.example.test pki/storeR.pem pki/lR.der
+C mv_unknown_issuer_wrong_store 4 1792972800 www.example.test pki/storeX.pem pki/lR.der pki/intR.der
+C mv_ec_wrong_store 4 1792972800 www.example.test pki/storeR.pem pki/lE256.der pki/intE.der
+C mv_self_signed_leaf 4 1792972800 www.example.test pki/storeR.pem pki/lSelf.der
+C mv_bad_signature 5 1792972800 www.example.test pki/storeR.pem pki/lRbadsig.der pki/intR.der
+C mv_intermediate_not_ca 6 1792972800 www.example.test pki/storeR.pem pki/lViaNoCA.der pki/intNoCA.der
+C mv_intermediate_ku_no_certsign 6 1792972800 www.example.test pki/storeR.pem pki/lViaNoKU.der pki/intNoKU.der
+C mv_path_length_violated 6 1792972800 www.example.test pki/storeR.pem pki/lViaP0.der pki/intP0b.der pki/intP0.der
+C mv_name_constraints_critical 0 1792972800 www.example.test pki/storeR.pem pki/lViaNC.der pki/intNC.der
+C mv_intermediate_eku_client 6 1792972800 www.example.test pki/storeR.pem pki/lViaEKUc.der pki/intEKUc.der
+C mv_depth_8_intermediates 0 1792972800 www.example.test pki/storeR.pem pki/lD8.der pki/d8.der pki/d7.der pki/d6.der pki/d5.der pki/d4.der pki/d3.der pki/d2.der pki/d1.der
+C mv_unknown_critical_ext 7 1792972800 www.example.test pki/storeR.pem pki/lCrit.der pki/intR.der
+C mv_eku_client_only 6 1792972800 www.example.test pki/storeR.pem pki/lClient.der pki/intR.der
+C mv_leaf_is_ca 0 1792972800 www.example.test pki/storeR.pem pki/lCA.der pki/intR.der
+C mv_leaf_ku_no_digsig 6 1792972800 www.example.test pki/storeR.pem pki/lKUenc.der pki/intR.der
+C mv_rsa_1024_leaf 8 1792972800 www.example.test pki/storeR.pem pki/lR1024.der pki/intR.der
+C mv_sha1_signed 8 1792972800 www.example.test pki/storeR.pem pki/lSHA1.der pki/intR.der
+C mv_rsassa_pss_key 0 1792972800 www.example.test pki/storeR.pem pki/lRpss.der pki/intR.der
+C mv_ed25519_key 8 1792972800 www.example.test pki/storeR.pem pki/lEd.der pki/intR.der
+C mv_alg_mismatch 1 1792972800 www.example.test pki/storeR.pem pki/lRalgmis.der pki/intR.der
+C mv_truncated_der 1 1792972800 www.example.test pki/storeR.pem pki/lRtrunc.der pki/intR.der
+C mv_garbage_der 1 1792972800 www.example.test pki/storeR.pem pki/garbage.der
+C mv_real_api_github 0 1792972800 api.github.com /etc/ssl/certs/ca-certificates.crt real/api.github.com-1.der real/api.github.com-2.der real/api.github.com-3.der
+C mv_real_api_github_bare 0 1792972800 github.com /etc/ssl/certs/ca-certificates.crt real/api.github.com-1.der real/api.github.com-2.der real/api.github.com-3.der
+C mv_real_api_github_anchors 0 1792972800 api.github.com real/anchors.pem real/api.github.com-1.der real/api.github.com-2.der real/api.github.com-3.der
+C mv_real_api_github_expired 3 1795824000 api.github.com real/anchors.pem real/api.github.com-1.der real/api.github.com-2.der real/api.github.com-3.der
+C mv_real_api_github_wrong_name 2 1792972800 api.gitlab.com /etc/ssl/certs/ca-certificates.crt real/api.github.com-1.der real/api.github.com-2.der real/api.github.com-3.der
+C mv_real_raw 0 1792972800 raw.githubusercontent.com /etc/ssl/certs/ca-certificates.crt real/raw.githubusercontent.com-1.der real/raw.githubusercontent.com-2.der real/raw.githubusercontent.com-3.der
+C mv_real_raw_anchors 0 1792972800 raw.githubusercontent.com real/anchors.pem real/raw.githubusercontent.com-1.der real/raw.githubusercontent.com-2.der real/raw.githubusercontent.com-3.der
+C mv_real_raw_expired 3 1798587886 raw.githubusercontent.com real/anchors.pem real/raw.githubusercontent.com-1.der real/raw.githubusercontent.com-2.der real/raw.githubusercontent.com-3.der
+C mv_real_gandi 0 1792972800 mail.gandi.net /etc/ssl/certs/ca-certificates.crt real/mail.gandi.net-1.der real/mail.gandi.net-2.der
+C mv_real_gandi_anchors 0 1792972800 mail.gandi.net real/anchors.pem real/mail.gandi.net-1.der real/mail.gandi.net-2.der
+C mv_real_gandi_expired 3 1801958400 mail.gandi.net real/anchors.pem real/mail.gandi.net-1.der real/mail.gandi.net-2.der
+C mv_real_gandi_no_intermediate 4 1792972800 mail.gandi.net /etc/ssl/certs/ca-certificates.crt real/mail.gandi.net-1.der
+V mv_cv_ecdsa_p256 OK 1027 pki/lE256.der pki/cv.msg pki/cv_e256.sig
+V mv_cv_ecdsa_p256_bad_msg BAD 1027 pki/lE256.der pki/cv_bad.msg pki/cv_e256.sig
+V mv_cv_ecdsa_p256_as_p384 BAD 1283 pki/lE256.der pki/cv.msg pki/cv_e256.sig
+V mv_cv_ecdsa_key_pss_scheme BAD 2052 pki/lE256.der pki/cv.msg pki/cv_e256.sig
+V mv_cv_ecdsa_p384 OK 1283 pki/lE384.der pki/cv.msg pki/cv_e384.sig
+V mv_cv_ecdsa_p384_as_p256 BAD 1027 pki/lE384.der pki/cv.msg pki/cv_e384.sig
+V mv_cv_pss_sha256 OK 2052 pki/lR.der pki/cv.msg pki/cv_r256.sig
+V mv_cv_pss_sha256_bad_msg BAD 2052 pki/lR.der pki/cv_bad.msg pki/cv_r256.sig
+V mv_cv_pss_sha256_as_384 BAD 2053 pki/lR.der pki/cv.msg pki/cv_r256.sig
+V mv_cv_pss_sha384 OK 2053 pki/lPSS384.der pki/cv.msg pki/cv_r384.sig
+V mv_cv_pss_sha512 OK 2054 pki/lPSS512.der pki/cv.msg pki/cv_r512.sig
+V mv_cv_rsa_pkcs1_scheme BAD 1025 pki/lR.der pki/cv.msg pki/cv_rpkcs1.sig
+V mv_cv_pkcs1_sig_as_pss BAD 2052 pki/lR.der pki/cv.msg pki/cv_rpkcs1.sig
+V mv_cv_rsa_key_ecdsa_scheme BAD 1027 pki/lR.der pki/cv.msg pki/cv_r256.sig
+V mv_cv_rsa_1024 BAD 2052 pki/lR1024.der pki/cv.msg pki/cv_r1024.sig
+V mv_cv_rsae_scheme_pss_key BAD 2052 pki/lRpss.der pki/cv.msg pki/cv_r256.sig
+V mv_cv_ed25519_scheme BAD 2055 pki/lEd.der pki/cv.msg pki/cv_r256.sig
+V mv_cv_truncated_cert BAD 2052 pki/lRtrunc.der pki/cv.msg pki/cv_r256.sig
+P mv_uid_ok OK crafted/uid_ok.der
+P mv_uid_subject_only OK crafted/uid_one2.der
+P mv_uid_issuer_twice BAD crafted/uid_two1.der
+P mv_uid_subject_twice BAD crafted/uid_two2.der
+P mv_uid_subject_before_issuer BAD crafted/uid_21.der
+P mv_uid_five_empty BAD crafted/uid_five.der
+P mv_uid_issuer_twice_then_subject BAD crafted/uid_112.der
+P mv_eku_9999 OK crafted/eku9999.der
+P mv_san_9999 OK crafted/san9999.der
+P mv_extensions_10001 BAD crafted/ext10001.der
+C mv_crafted_base 0 1792972800 www.example.test crafted/storeX.pem crafted/lXbase.der
+C mv_leaf_too_big 0 1792972800 www.example.test crafted/storeX.pem crafted/lXbig.der
+C mv_name_constraints_noncritical 0 1792972800 www.example.test crafted/storeX.pem crafted/lViaXnc.der crafted/intXnc.der
+C mv_name_constraints_noncritical_violated 6 1792972800 www.other.test crafted/storeX.pem crafted/lViaXncOut.der crafted/intXnc.der
+C mv_rsa_4096_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lX4096.der
+C mv_rsa_e3_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lXe3.der
+C mv_rsa_6144_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lX6144.der
+C mv_rsa_e_2_32_plus_1_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lXe32.der
+C mv_rsa_e_even_leaf 8 1792972800 www.example.test crafted/storeX.pem crafted/lXeven.der
+C mv_rsa_e_1_leaf 8 1792972800 www.example.test crafted/storeX.pem crafted/lXe1.der
+C mv_rsa_6144_intermediate 0 1792972800 www.example.test crafted/storeX.pem crafted/lViaX6144.der crafted/intX6144.der
+C mv_rsa_e_2_32_plus_1_intermediate 0 1792972800 www.example.test crafted/storeX.pem crafted/lViaXe32.der crafted/intXe32.der
+V mv_cv_rsa_6144 OK 2052 crafted/lX6144.der pki/cv.msg crafted/cv_x6144.sig
+V mv_cv_rsa_e_2_32_plus_1 BAD 2052 crafted/lXe32.der pki/cv.msg crafted/cv_x6144.sig
+C mv_san_bare_star 2 1792972800 www.example.test crafted/storeX.pem crafted/lXsanStar.der
+P mv_dup_known_ext BAD crafted/lXdupSan.der
+P mv_dup_unknown_ext BAD crafted/lXdupUnk.der
+C mv_serial_zero 1 1792972800 www.example.test crafted/storeX.pem crafted/lXser0.der
+C mv_serial_negative 1 1792972800 www.example.test crafted/storeX.pem crafted/lXserNeg.der
+C mv_serial_21_octets 1 1792972800 www.example.test crafted/storeX.pem crafted/lXser21.der
+C mv_serial_20_octets 0 1792972800 www.example.test crafted/storeX.pem crafted/lXser20.der
+C mv_generalizedtime_before_2050 1 1792972800 www.example.test crafted/storeX.pem crafted/lXgenTime.der
+P mv_ku_4_octets BAD crafted/lXku4.der
+P mv_ku_second_octet_bits BAD crafted/lXku3bad.der
+P mv_ku_decipher_only OK crafted/lXku3ok.der
+C mv_ku_decipher_only_chain 0 1792972800 www.example.test crafted/storeX.pem crafted/lXku3ok.der
+C mv_ku_keycertsign_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lXkuCertSign.der
+C mv_leaf_no_aki 0 1792972800 www.example.test crafted/storeX.pem crafted/lXnoAki.der
+C mv_empty_subject_noncritical_san 1 1792972800 www.example.test crafted/storeX.pem crafted/lXemptySubj.der
+C mv_empty_subject_critical_san 0 1792972800 www.example.test crafted/storeX.pem crafted/lXemptySubjCrit.der
+C mv_rsa_2052_bit_leaf 0 1792972800 www.example.test crafted/storeX.pem crafted/lXrsa2052.der
+C mv_intermediate_no_ski 0 1792972800 www.example.test crafted/storeX.pem crafted/lViaXnoSki.der crafted/intXnoSki.der
+C mv_anchor_expired 3 1792972800 www.example.test crafted/rootXexp.pem crafted/lViarootXexp.der
+C mv_anchor_no_basic_constraints 6 1792972800 www.example.test crafted/rootXnoBc.pem crafted/lViarootXnoBc.der

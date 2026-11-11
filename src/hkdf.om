@@ -1,0 +1,57 @@
+note omtls HKDF (RFC 5869) over HMAC-SHA-256/384/512 (alg 0/1/2).
+note PRK = HMAC(salt, IKM); an empty salt is the same key as hashlen zero bytes (HMAC pads keys with zeros).
+export fn ot_hk_extract alg ulong salt view uchar * ikm view uchar * prk edit uchar 64 to ulong
+ret ot_hm_mac alg salt ikm prk
+end
+note T(k) = HMAC(PRK, T(k-1) || info || k) into t (t holds T(k-1) on entry; empty for k = 1).
+fn ot_hk_blk alg ulong kb view uchar 128 info view uchar * t edit uchar 64 k ulong to void
+c5 = new ulong 32 0
+c2 = new uchar 104 0
+cb = new uchar 1 0
+ot_hm_beg alg kb c5 c2
+if gt k 1
+ot_hm_hu alg c5 c2 view part t 0 ot_hm_hl alg
+end
+ot_hm_hu alg c5 c2 info
+put cb 0 uchar k
+ot_hm_hu alg c5 c2 cb
+ot_hm_end alg kb c5 c2 t
+end
+fn ot_hk_cp t view uchar 64 okm edit uchar * p ulong m ulong to void
+for i ulong m
+put okm add p i get t i
+end
+end
+note okm = the first L bytes of T(1) || T(2) || ... Refusal (false, okm all zero): an unknown alg or
+note L > 255 * hashlen. The PRK is the first hashlen bytes of prk.
+export fn ot_hk_expand alg ulong prk view uchar 64 info view uchar * okm edit uchar * to bool
+hl = ot_hm_hl alg
+kb = new uchar 128 0
+t = new uchar 64 0
+for i ulong len okm
+put okm i 0
+end
+if or eq hl 0 gt len okm mul 255 hl
+ret false
+end
+ot_hm_kb alg view part prk 0 hl kb
+p = ulong 0
+k = ulong 1
+while lt p len okm bound 256
+ot_hk_blk alg kb info t k
+m = sub len okm p
+if gt m hl
+m = hl
+end
+ot_hk_cp t okm p m
+p = add p m
+k = add k 1
+end
+for i ulong 128
+put kb i 0
+end
+for i ulong 64 unroll
+put t i 0
+end
+ret true
+end

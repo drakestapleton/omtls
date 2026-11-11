@@ -1,0 +1,1557 @@
+note SPDX-License-Identifier: Apache-2.0
+note x509.om (ot_x5_): certificate chain validation for the TLS 1.3 client (RFC 5280 section 6.1 subset,
+note RFC 6125 / RFC 9525 DNS-ID matching, RFC 8446 4.4.2). State lives in ot_x5_ globals; one
+note validation at a time per process.
+note Unit order: src/der.om and src/pkv.om must come earlier in the unit (their globals are used here).
+note
+note Rules (each is checked by tests/drv/x509.om; codes are the ot_x5_check results):
+note - Strict DER for every field read (der.om): minimal lengths, no indefinite length, minimal INTEGERs,
+note   BOOLEAN 0x00/0xFF; a DEFAULT value present (version v1, critical FALSE, cA FALSE) is not DER and is
+note   refused. version is v3 when extensions are present and v2 or v3 when unique IDs are present;
+note   serialNumber positive, at most 20 octets (4.1.2.2); tbsCertificate.signature byte-equal to
+note   signatureAlgorithm (4.1.1.2); signatureValue and subjectPublicKey with no unused bits; nothing
+note   after the last field; no extension twice (4.2); extension lists, EKU, SAN and name-constraint
+note   subtree lists non-empty; Name is SEQUENCE OF non-empty SET OF { OID, one value }; validity
+note   times per 4.1.2.5: UTCTime through 2049, GeneralizedTime from 2050 (a GeneralizedTime before 2050
+note   is refused), Z only, seconds present. An empty subject needs a critical subjectAltName (4.2.1.6).
+note   A presented certificate that breaks any of these is code 1. Two rules are relaxed for trust-store
+note   certificates only, because widely used roots break them and neither value is relied on: serial
+note   number 0 (Go Daddy and Starfield G2, Hellenic 2015, SECOM RootCA2) and GeneralizedTime before 2050
+note   (Certum Trusted Network CA 2). A trust-store certificate that breaks another rule is not loaded
+note   (counted in ot_x5_st 5) and so cannot anchor a path.
+note - Codes and precedence (deterministic, not dependent on search order): 9 no certificate presented;
+note   1 any presented certificate fails to parse; 2 the leaf does not match the host; 3 the leaf is
+note   outside its validity; 4 no path: no chain of issuer links from the leaf to a trust-store
+note   certificate. Otherwise every path is scored by its first failing check in the order 3 (validity of
+note   every certificate on it, the trust anchor included), 5 (a signature that does not verify, or an
+note   algorithm that does not suit the issuer key), 6 (constraints below), 7 (an unrecognised critical
+note   extension on any certificate of the path, or a critical nameConstraints with a form other than a
+note   plain dNSName subtree), 8 (a signature algorithm other than those of pkv.om, e.g. SHA-1 or MD5, on
+note   any non-root certificate; a key of an unsupported type or curve, or one the primitive refuses, e.g.
+note   RSA under ot_rsa_minbits, on any certificate of the path); a path with none of these is 0. The
+note   result is 0 when some path scores 0, else the lowest score of all paths.
+note - Path building: from the leaf, candidate issuers are the presented certificates (in the order
+note   received) then the trust store (in file order) whose subject Name is byte-equal to the issuer Name
+note   (RFC 5280 7.1 normalisation is not done) and, when the child has an authorityKeyIdentifier
+note   keyIdentifier and the candidate a subjectKeyIdentifier, with equal key identifiers. Depth-first
+note   with backtracking; a certificate is used at most once per path; a path ends at the first
+note   trust-store certificate reached. No fixed depth: the search ends because certificates are not
+note   reused; a budget of 1000000 candidate examinations bounds pathological cross-certified sets (the
+note   search then stops with what it has found). The trust anchor's own signature is not checked; its
+note   validity, basicConstraints, keyUsage, nameConstraints, critical extensions and key are.
+note - Constraints (code 6): every issuer on the path, the trust anchor included, has basicConstraints
+note   with cA TRUE; its pathLenConstraint, when present, is at least the number of certificates between it
+note   and the leaf (self-issued ones counted too: stricter than 6.1.4 (l)); its keyUsage, when present,
+note   has keyCertSign; the leaf's keyUsage, when present, has digitalSignature (TLS 1.3 signs with it);
+note   extKeyUsage, when present on the leaf or an intermediate, includes serverAuth or
+note   anyExtendedKeyUsage; nameConstraints of every issuer: each dNSName SAN of the leaf matches no
+note   excluded dNSName subtree and, when there are permitted dNSName subtrees, matches one of them. A
+note   subtree "example.com" matches that name and names ending ".example.com"; ".example.com" matches
+note   only the latter; an empty one matches all. Other forms are ignored when the extension is not
+note   critical (code 7 when it is).
+note - Host name (RFC 6125 6.4, RFC 9525): one trailing dot is removed from the host first; subjectAltName
+note   dNSName entries only (no CN fallback: a leaf without a SAN never matches); ASCII case-insensitive; a
+note   wildcard only as the whole left-most label "*." followed by at least two labels without "*", and it
+note   matches exactly one non-empty host label; "*" alone, "*.com" and partial labels "f*.x.y" never
+note   match. A host of digits and dots is an IPv4 literal (four decimal parts 0..255, no leading zeros)
+note   and a host with ":" an IPv6 literal (hex groups, at most one "::", no embedded IPv4 or zone); they
+note   match iPAddress SANs byte-exactly. An empty host, one longer than 253 bytes, one with an empty
+note   label or a "*", or a malformed literal matches nothing.
+note - Time: notBefore <= now <= notAfter (both ends inclusive, RFC 5280 4.1.2.5).
+note - Storage: one 16 MiB store (ot_der_m) less the 64 KiB ot_pk_ scratch at its top holds the trust
+note   store and the presented chain (and, while ot_x5_roots runs, the bundle text at the top of that
+note   region). That is the only boundary: ot_x5_roots and ot_x5_add refuse with -3 when it is full. The
+note   record index has one entry per 64 bytes of store, more than the store can hold certificates
+note   (a certificate is longer than 64 bytes: its validity alone takes 32).
+const ot_x5_cap ulong 16711680
+const ot_x5_mr ulong 261120
+const ot_x5_none ulong 18446744073709551615
+note record fields (32 per certificate): 0 start, 1 end, 2 tbs offset, 3 tbs end, 4 signatureAlgorithm
+note offset, 5 its length, 6 signature offset, 7 signature length, 8 issuer offset, 9 its length,
+note 10 subject offset, 11 its length, 14 SPKI offset, 15 its length, 16 SAN contents offset, 17 their
+note length, 18 SKI offset, 19 SKI length, 20 AKI keyIdentifier offset, 21 its length, 22 flags,
+note 23 pathLenConstraint (ot_x5_none: absent), 24 keyUsage bits (first byte << 8 | second),
+note 25 nameConstraints contents offset, 26 their length
+note flags: 1 basicConstraints, 2 cA, 4 keyUsage, 8 extKeyUsage, 16 EKU serverAuth or any,
+note 32 unrecognised critical extension, 64 critical nameConstraints with an unsupported form, 128 SAN,
+note 256 nameConstraints, 512 SAN critical
+global ot_x5_rc ulong 8355840
+note validity of record r: 2r notBefore, 2r + 1 notAfter (Unix seconds)
+global ot_x5_tm long 522240
+note ot_x5_st: 0 trust-store records, 1 store bytes used by them, 2 presented records, 3 presented
+note certificates refused, 4 store write position, 5 bundle certificates not loaded
+global ot_x5_st ulong 8
+global ot_x5_nw long 1
+note ot_x5_ps: 0 the first extension of the certificate being parsed, 1 its version, 2 1 while the trust
+note store is parsed
+global ot_x5_ps ulong 3
+global ot_x5_pth ulong 261120
+global ot_x5_cur ulong 261120
+global ot_x5_on uchar 261120
+note the host: ot_x5_hb its bytes (lower case), ot_x5_hs 0 length, 1 kind (0 DNS, 1 IPv4, 2 IPv6),
+note ot_x5_ia the address bytes
+global ot_x5_hb uchar 256
+global ot_x5_hs ulong 2
+global ot_x5_ia uchar 16
+
+fn ot_x5_g r ulong f ulong to ulong
+ret get ot_x5_rc add mul r 32 f
+end
+fn ot_x5_s r ulong f ulong v ulong to void
+put ot_x5_rc add mul r 32 f v
+end
+fn ot_x5_fl r ulong b ulong to void
+ot_x5_s r 22 or ot_x5_g r 22 b
+end
+fn ot_x5_has r ulong b ulong to bool
+ret ne and ot_x5_g r 22 b 0
+end
+
+note ---- parsing ----
+
+note ot_x5_parse: the certificate exactly [s, e) into record r; false when it breaks a rule
+fn ot_x5_parse s ulong e ulong r ulong to bool
+for f ulong 32
+ot_x5_s r f 0
+end
+ot_x5_s r 23 ot_x5_none
+ot_x5_s r 0 s
+ot_x5_s r 1 e
+if eq ot_der_ex s e 48 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+v = ot_der_vo
+if eq ot_der_ex v e 48 false
+ret false
+end
+ot_x5_s r 2 v
+a = ot_der_nd
+ot_x5_s r 3 a
+if eq ot_der_ex a e 48 false
+ret false
+end
+b = ot_der_nd
+ot_x5_s r 4 a
+ot_x5_s r 5 sub b a
+if eq ot_der_ex b e 3 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+if eq ot_der_okbits ot_der_vo ot_der_vl false
+ret false
+end
+if ne get ot_der_m ot_der_vo 0
+ret false
+end
+ot_x5_s r 6 add ot_der_vo 1
+ot_x5_s r 7 sub ot_der_vl 1
+if eq ot_pk_sigalg a b false
+ret false
+end
+ret ot_x5_tbs r
+end
+
+note ot_x5_ver: the optional [0] EXPLICIT version at i; sets ot_x5_ps 1 to 0 (v1), 1 (v2) or 2 (v3);
+note the offset after it, or 0 when malformed
+fn ot_x5_ver i ulong e ulong to ulong
+put ot_x5_ps 1 0
+if ge i e
+ret 0
+end
+if ne get ot_der_m i 160
+ret i
+end
+if eq ot_der_ex i e 160 false
+ret 0
+end
+j = ot_der_nd
+if eq ot_der_ex ot_der_vo j 2 false
+ret 0
+end
+if ne ot_der_nd j
+ret 0
+end
+v = ot_der_small ot_der_vo ot_der_vl
+if or lt v 1 gt v 2
+ret 0
+end
+put ot_x5_ps 1 v
+ret j
+end
+
+note ot_x5_serial: a positive INTEGER of at most 20 content octets just read
+fn ot_x5_serial to bool
+o = ot_der_vo
+n = ot_der_vl
+if or eq ot_der_okint o n false gt n 20
+ret false
+end
+if ge get ot_der_m o 128
+ret false
+end
+if and eq n 1 eq get ot_der_m o 0
+ret ne get ot_x5_ps 2 0
+end
+ret true
+end
+
+note ot_x5_tbs: tbsCertificate of record r (RFC 5280 4.1)
+fn ot_x5_tbs r ulong to bool
+e = ot_x5_g r 3
+if eq ot_der_ex ot_x5_g r 2 e 48 false
+ret false
+end
+i = ot_x5_ver ot_der_vo e
+if eq i 0
+ret false
+end
+if eq ot_der_ex i e 2 false
+ret false
+end
+if eq ot_x5_serial false
+ret false
+end
+i = ot_der_nd
+if eq ot_der_ex i e 48 false
+ret false
+end
+n = sub ot_der_nd i
+if ne n ot_x5_g r 5
+ret false
+end
+if eq ot_der_eq i ot_x5_g r 4 n false
+ret false
+end
+i = add i n
+j = ot_x5_name i e
+if eq j 0
+ret false
+end
+ot_x5_s r 8 i
+ot_x5_s r 9 sub j i
+i = ot_x5_valid j e r
+if eq i 0
+ret false
+end
+j = ot_x5_name i e
+if eq j 0
+ret false
+end
+ot_x5_s r 10 i
+ot_x5_s r 11 sub j i
+ret ot_x5_tbs2 j e r
+end
+
+note ot_x5_tbs2: subjectPublicKeyInfo, unique IDs and extensions, from i to the tbs end e
+fn ot_x5_tbs2 i ulong e ulong r ulong to bool
+if eq ot_der_ex i e 48 false
+ret false
+end
+j = ot_der_nd
+if eq ot_pk_spki i j false
+ret false
+end
+ot_x5_s r 14 i
+ot_x5_s r 15 sub j i
+v = get ot_x5_ps 1
+j = ot_x5_uid j e 129 v
+j = ot_x5_uid j e 130 v
+if eq j 0
+ret false
+end
+if lt j e
+if ne v 2
+ret false
+end
+if eq ot_der_ex j e 163 false
+ret false
+end
+k = ot_der_nd
+if eq ot_x5_exts ot_der_vo k r false
+ret false
+end
+j = k
+end
+if ne j e
+ret false
+end
+if eq ot_x5_g r 11 2
+if eq ot_x5_has r 512 false
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_uid: the optional unique ID with tag t at i (version v2 or v3 only); next offset, 0 malformed
+fn ot_x5_uid i ulong e ulong t ulong v ulong to ulong
+if or eq i 0 ge i e
+ret i
+end
+if ne ulong get ot_der_m i t
+ret i
+end
+if eq v 0
+ret 0
+end
+if eq ot_der_ex i e t false
+ret 0
+end
+if eq ot_der_okbits ot_der_vo ot_der_vl false
+ret 0
+end
+ret ot_der_nd
+end
+
+note ot_x5_name: a Name at i inside [i, e); its end, or 0 when malformed
+fn ot_x5_name i ulong e ulong to ulong
+if eq ot_der_ex i e 48 false
+ret 0
+end
+j = ot_der_nd
+k = ot_der_vo
+while lt k j bound 16777216
+if eq ot_der_ex k j 49 false
+ret 0
+end
+m = ot_der_nd
+if eq ot_der_vl 0
+ret 0
+end
+if eq ot_x5_rdn ot_der_vo m false
+ret 0
+end
+k = m
+end
+ret j
+end
+
+note ot_x5_rdn: SET OF AttributeTypeAndValue contents [a, m)
+fn ot_x5_rdn a ulong m ulong to bool
+k = a
+while lt k m bound 16777216
+if eq ot_der_ex k m 48 false
+ret false
+end
+b = ot_der_nd
+if eq ot_der_ex ot_der_vo b 6 false
+ret false
+end
+if eq ot_der_okoid ot_der_vo ot_der_vl false
+ret false
+end
+if eq ot_der_rd ot_der_nd b false
+ret false
+end
+if ne ot_der_nd b
+ret false
+end
+k = b
+end
+ret true
+end
+
+note ot_x5_time: the time TLV exactly [a, b): seconds or ot_tm_bad (GeneralizedTime before 2050 refused)
+fn ot_x5_time a ulong b ulong to long
+v = ot_tm_der a b
+if eq v ot_tm_bad
+ret v
+end
+if ne ot_der_nd b
+ret ot_tm_bad
+end
+if and eq ot_der_tg 24 lt v 2524608000
+if eq get ot_x5_ps 2 0
+ret ot_tm_bad
+end
+end
+ret v
+end
+
+note ot_x5_valid: Validity at i; its end, or 0
+fn ot_x5_valid i ulong e ulong r ulong to ulong
+if eq ot_der_ex i e 48 false
+ret 0
+end
+j = ot_der_nd
+a = ot_der_vo
+if eq ot_der_rd a j false
+ret 0
+end
+b = ot_der_nd
+t = ot_x5_time a b
+if eq t ot_tm_bad
+ret 0
+end
+put ot_x5_tm mul r 2 t
+if eq ot_der_rd b j false
+ret 0
+end
+t = ot_x5_time b ot_der_nd
+if eq t ot_tm_bad
+ret 0
+end
+if ne ot_der_nd j
+ret 0
+end
+put ot_x5_tm add mul r 2 1 t
+ret j
+end
+
+note ---- extensions ----
+
+note ot_x5_exts: Extensions SEQUENCE exactly [p, e)
+fn ot_x5_exts p ulong e ulong r ulong to bool
+if eq ot_der_ex p e 48 false
+ret false
+end
+if or ne ot_der_nd e eq ot_der_vl 0
+ret false
+end
+k = ot_der_vo
+put ot_x5_ps 0 k
+while lt k e bound 16777216
+if eq ot_der_ex k e 48 false
+ret false
+end
+m = ot_der_nd
+if eq ot_x5_ext ot_der_vo m r k false
+ret false
+end
+k = m
+end
+ret true
+end
+
+note ot_x5_dup: an earlier extension of this certificate (from ot_x5_ps 0 up to k) has the OID [o, o+l)
+fn ot_x5_dup o ulong l ulong k ulong to bool
+q = get ot_x5_ps 0
+while lt q k bound 16777216
+if eq ot_der_ex q k 48 false
+ret true
+end
+m = ot_der_nd
+if eq ot_der_ex ot_der_vo m 6 false
+ret true
+end
+if eq ot_der_vl l
+if ot_der_eq ot_der_vo o l
+ret true
+end
+end
+q = m
+end
+ret false
+end
+
+note ot_x5_ext: one Extension's contents [v, m); k is where the Extension starts
+fn ot_x5_ext v ulong m ulong r ulong k ulong to bool
+if eq ot_der_ex v m 6 false
+ret false
+end
+o = ot_der_vo
+l = ot_der_vl
+i = ot_der_nd
+if eq ot_der_okoid o l false
+ret false
+end
+if ot_x5_dup o l k
+ret false
+end
+c = false
+if lt i m
+if eq get ot_der_m i 1
+if eq ot_der_ex i m 1 false
+ret false
+end
+if or ne ot_der_vl 1 ne get ot_der_m ot_der_vo 255
+ret false
+end
+c = true
+i = ot_der_nd
+end
+end
+if eq ot_der_ex i m 4 false
+ret false
+end
+if ne ot_der_nd m
+ret false
+end
+ret ot_x5_extv o l ot_der_vo r c
+end
+
+note ot_x5_extv: extnValue contents from v (to the end the last header read gave) by OID [o, o+l)
+fn ot_x5_extv o ulong l ulong v ulong r ulong c bool to bool
+e = ot_der_nd
+if ot_der_oid o l 3 0 0x551d13
+ret ot_x5_bc v e r
+end
+if ot_der_oid o l 3 0 0x551d0f
+ret ot_x5_ku v e r
+end
+if ot_der_oid o l 3 0 0x551d25
+ret ot_x5_eku v e r
+end
+if ot_der_oid o l 3 0 0x551d11
+if c
+ot_x5_fl r 512
+end
+ret ot_x5_san v e r
+end
+if ot_der_oid o l 3 0 0x551d1e
+ret ot_x5_nc v e r c
+end
+if ot_der_oid o l 3 0 0x551d0e
+ret ot_x5_ski v e r
+end
+if ot_der_oid o l 3 0 0x551d23
+ret ot_x5_aki v e r
+end
+if c
+ot_x5_fl r 32
+end
+ret true
+end
+
+note ot_x5_bc: BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER (0..MAX) OPTIONAL }
+fn ot_x5_bc v ulong e ulong r ulong to bool
+if eq ot_der_ex v e 48 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+i = ot_der_vo
+ot_x5_fl r 1
+if lt i e
+if eq get ot_der_m i 1
+if eq ot_der_ex i e 1 false
+ret false
+end
+if or ne ot_der_vl 1 ne get ot_der_m ot_der_vo 255
+ret false
+end
+ot_x5_fl r 2
+i = ot_der_nd
+end
+end
+if lt i e
+if eq ot_der_ex i e 2 false
+ret false
+end
+n = ot_der_small ot_der_vo ot_der_vl
+if eq n ot_x5_none
+ret false
+end
+ot_x5_s r 23 n
+i = ot_der_nd
+end
+ret eq i e
+end
+
+note ot_x5_ku: KeyUsage BIT STRING (DER: no trailing zero byte, so at least one bit; only
+note decipherOnly may be set in the second byte)
+fn ot_x5_ku v ulong e ulong r ulong to bool
+if eq ot_der_ex v e 3 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+o = ot_der_vo
+n = ot_der_vl
+if or lt n 2 gt n 3
+ret false
+end
+if eq ot_der_okbits o n false
+ret false
+end
+if eq get ot_der_m add o sub n 1 0
+ret false
+end
+x = shl ulong get ot_der_m add o 1 8
+if eq n 3
+if ne and get ot_der_m add o 2 127 0
+ret false
+end
+x = or x ulong get ot_der_m add o 2
+end
+ot_x5_fl r 4
+ot_x5_s r 24 x
+ret true
+end
+
+note ot_x5_eku: ExtKeyUsageSyntax ::= SEQUENCE SIZE (1..MAX) OF KeyPurposeId
+fn ot_x5_eku v ulong e ulong r ulong to bool
+if eq ot_der_ex v e 48 false
+ret false
+end
+if or ne ot_der_nd e eq ot_der_vl 0
+ret false
+end
+k = ot_der_vo
+ot_x5_fl r 8
+while lt k e bound 16777216
+if eq ot_der_ex k e 6 false
+ret false
+end
+o = ot_der_vo
+l = ot_der_vl
+k = ot_der_nd
+if eq ot_der_okoid o l false
+ret false
+end
+if or ot_der_oid o l 8 0 0x2b06010505070301 ot_der_oid o l 4 0 0x551d2500
+ot_x5_fl r 16
+end
+end
+ret true
+end
+
+note ot_x5_gn: one GeneralName at k inside [k, e); nc: inside nameConstraints (iPAddress is then an
+note address and a mask, 8 or 32 bytes)
+fn ot_x5_gn k ulong e ulong nc bool to bool
+if eq ot_der_rd k e false
+ret false
+end
+t = ot_der_tg
+if eq t 130
+ret ot_x5_ia5 ot_der_vo ot_der_vl
+end
+if eq t 135
+n = ot_der_vl
+if nc
+ret or eq n 8 eq n 32
+end
+ret or eq n 4 eq n 16
+end
+if or or eq t 160 eq t 129 or eq t 163 eq t 164
+ret true
+end
+ret or or eq t 165 eq t 134 eq t 136
+end
+
+fn ot_x5_ia5 o ulong n ulong to bool
+for i ulong n bound 16777216
+if ge get ot_der_m add o i 128
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_san: GeneralNames ::= SEQUENCE SIZE (1..MAX) OF GeneralName
+fn ot_x5_san v ulong e ulong r ulong to bool
+if eq ot_der_ex v e 48 false
+ret false
+end
+if or ne ot_der_nd e eq ot_der_vl 0
+ret false
+end
+a = ot_der_vo
+k = a
+while lt k e bound 16777216
+if eq ot_x5_gn k e false false
+ret false
+end
+k = ot_der_nd
+end
+ot_x5_s r 16 a
+ot_x5_s r 17 sub e a
+ot_x5_fl r 128
+ret true
+end
+
+note ot_x5_ski: SubjectKeyIdentifier ::= OCTET STRING (non-empty)
+fn ot_x5_ski v ulong e ulong r ulong to bool
+if eq ot_der_ex v e 4 false
+ret false
+end
+if or ne ot_der_nd e eq ot_der_vl 0
+ret false
+end
+ot_x5_s r 18 ot_der_vo
+ot_x5_s r 19 ot_der_vl
+ret true
+end
+
+note ot_x5_aki: AuthorityKeyIdentifier ::= SEQUENCE { [0] keyIdentifier, [1] authorityCertIssuer,
+note [2] authorityCertSerialNumber } (all optional, in order)
+fn ot_x5_aki v ulong e ulong r ulong to bool
+if eq ot_der_ex v e 48 false
+ret false
+end
+if ne ot_der_nd e
+ret false
+end
+i = ot_der_vo
+if lt i e
+if eq get ot_der_m i 128
+if eq ot_der_ex i e 128 false
+ret false
+end
+if eq ot_der_vl 0
+ret false
+end
+ot_x5_s r 20 ot_der_vo
+ot_x5_s r 21 ot_der_vl
+i = ot_der_nd
+end
+end
+if lt i e
+if eq get ot_der_m i 161
+if eq ot_der_ex i e 161 false
+ret false
+end
+i = ot_der_nd
+end
+end
+if lt i e
+if eq get ot_der_m i 130
+if eq ot_der_ex i e 130 false
+ret false
+end
+i = ot_der_nd
+end
+end
+ret eq i e
+end
+
+note ot_x5_nc: NameConstraints ::= SEQUENCE { permittedSubtrees [0], excludedSubtrees [1] } (not both absent)
+fn ot_x5_nc v ulong e ulong r ulong c bool to bool
+if eq ot_der_ex v e 48 false
+ret false
+end
+if or ne ot_der_nd e eq ot_der_vl 0
+ret false
+end
+i = ot_der_vo
+ot_x5_s r 25 i
+ot_x5_s r 26 sub e i
+ot_x5_fl r 256
+if lt i e
+if eq get ot_der_m i 160
+if eq ot_der_ex i e 160 false
+ret false
+end
+j = ot_der_nd
+if eq ot_x5_gst ot_der_vo j r c false
+ret false
+end
+i = j
+end
+end
+if lt i e
+if eq ot_der_ex i e 161 false
+ret false
+end
+j = ot_der_nd
+if eq ot_x5_gst ot_der_vo j r c false
+ret false
+end
+i = j
+end
+ret eq i e
+end
+
+note ot_x5_gst: GeneralSubtrees contents [a, j): SIZE (1..MAX) OF SEQUENCE { base GeneralName,
+note minimum [0] DEFAULT 0, maximum [1] OPTIONAL }. A subtree other than a dNSName base alone is an
+note unsupported form (flag 64 when the extension is critical).
+fn ot_x5_gst a ulong j ulong r ulong c bool to bool
+if ge a j
+ret false
+end
+k = a
+while lt k j bound 16777216
+if eq ot_der_ex k j 48 false
+ret false
+end
+m = ot_der_nd
+if eq ot_x5_gn ot_der_vo m true false
+ret false
+end
+if or ne ot_der_tg 130 ne ot_der_nd m
+if c
+ot_x5_fl r 64
+end
+if ne ot_der_nd m
+if eq ot_x5_mm ot_der_nd m false
+ret false
+end
+end
+end
+k = m
+end
+ret true
+end
+
+note ot_x5_mm: the minimum [0] and maximum [1] of a GeneralSubtree, exactly [i, m)
+fn ot_x5_mm i ulong m ulong to bool
+k = i
+if lt k m
+if eq get ot_der_m k 128
+if eq ot_der_ex k m 128 false
+ret false
+end
+k = ot_der_nd
+end
+end
+if lt k m
+if eq ot_der_ex k m 129 false
+ret false
+end
+k = ot_der_nd
+end
+ret eq k m
+end
+
+note ---- trust store and presented chain ----
+
+fn ot_x5_clear to void
+for i ulong 8
+put ot_x5_st i 0
+end
+end
+
+note ot_x5_roots: load a PEM bundle as the trust store (replacing any earlier one and the presented
+note chain). The number of certificates loaded, or: -1 the file cannot be opened or read, -2 a malformed
+note PEM block, -3 the file or its certificates do not fit the store (the one storage boundary). A
+note well-formed block whose certificate breaks a parsing rule is not loaded (ot_x5_st 5 counts them).
+export fn ot_x5_roots path view uchar * to long
+sb = new uchar 128 0
+ot_x5_clear
+n = len path
+if or eq n 0 gt n 4096
+ret -1
+end
+fd = fopen path 0 n 0 0
+if lt fd 0
+ret -1
+end
+st = fstat int fd sb 0 128
+if lt st 0
+c = fclose int fd
+ret -1
+end
+z = ulong 0
+for i ulong 8
+z = or z shl ulong get sb add 48 i mul i 8
+end
+if gt z ot_x5_cap
+c = fclose int fd
+ret -3
+end
+b = sub ot_x5_cap z
+t = ulong 0
+while lt t z bound 16777216
+k = read int fd ot_der_m add b t sub z t
+if lt k 0
+c = fclose int fd
+ret -1
+end
+if eq k 0
+break
+end
+t = add t ulong k
+end
+c = fclose int fd
+ret ot_x5_pemld b add b t
+end
+
+note ot_x5_pemld: decode every CERTIFICATE block of store [i, e) to the store start and index them.
+note The write position never passes the read position (four characters give at most three bytes).
+fn ot_x5_pemld i ulong e ulong to long
+w = ulong 0
+p = i
+put ot_x5_ps 2 1
+while true bound 16777216
+r = ot_pem_next p e
+if lt r 0
+ot_x5_clear
+put ot_x5_ps 2 0
+ret -2
+end
+if eq r 0
+break
+end
+p = get ot_pem_r 2
+k = ot_b64_dec get ot_pem_r 0 get ot_pem_r 1 w
+if lt k 0
+ot_x5_clear
+put ot_x5_ps 2 0
+ret -2
+end
+n = get ot_x5_st 0
+if ge n ot_x5_mr
+ot_x5_clear
+put ot_x5_ps 2 0
+ret -3
+end
+if ot_x5_parse w add w ulong k n
+put ot_x5_st 0 add n 1
+w = add w ulong k
+else
+put ot_x5_st 5 add get ot_x5_st 5 1
+end
+end
+put ot_x5_ps 2 0
+put ot_x5_st 1 w
+put ot_x5_st 4 w
+ret long get ot_x5_st 0
+end
+
+note ot_x5_reset: forget the presented chain (the trust store stays)
+export fn ot_x5_reset to void
+put ot_x5_st 2 0
+put ot_x5_st 3 0
+put ot_x5_st 4 get ot_x5_st 1
+end
+
+note ot_x5_add: the next certificate of the server's Certificate message (leaf first). The number of
+note certificates held so far, or -1 when it breaks a parsing rule (ot_x5_check then gives 1), -3 when
+note the store is full (also then 1).
+export fn ot_x5_add der view uchar * to long
+n = len der
+w = get ot_x5_st 4
+r = add get ot_x5_st 0 get ot_x5_st 2
+if or gt n sub ot_x5_cap w ge r ot_x5_mr
+put ot_x5_st 3 add get ot_x5_st 3 1
+ret -3
+end
+for i ulong n bound 16777216
+put ot_der_m add w i get der i
+end
+if eq ot_x5_parse w add w n r false
+put ot_x5_st 3 add get ot_x5_st 3 1
+ret -1
+end
+put ot_x5_st 2 add get ot_x5_st 2 1
+put ot_x5_st 4 add w n
+ret long get ot_x5_st 2
+end
+
+note ot_x5_leafspki: copy the leaf's SubjectPublicKeyInfo DER into o; its length, or -1 (no leaf, or o
+note too short)
+export fn ot_x5_leafspki o edit uchar * to long
+if eq get ot_x5_st 2 0
+ret -1
+end
+r = get ot_x5_st 0
+n = ot_x5_g r 15
+if gt n len o
+ret -1
+end
+p = ot_x5_g r 14
+for i ulong n bound 16777216
+put o i get ot_der_m add p i
+end
+ret long n
+end
+
+note ---- host name ----
+
+fn ot_x5_low c uchar to uchar
+if and ge c 65 le c 90
+ret add c 32
+end
+ret c
+end
+
+note ot_x5_host: take the host into ot_x5_hb / ot_x5_hs; false when it can match nothing
+fn ot_x5_host h view uchar * to bool
+n = len h
+if gt n 0
+if eq get h sub n 1 46
+n = sub n 1
+end
+end
+if or eq n 0 gt n 253
+ret false
+end
+dg = true
+cl = false
+for i ulong n bound 16777216
+c = ot_x5_low get h i
+put ot_x5_hb i c
+if and ne c 46 or lt c 48 gt c 57
+dg = false
+end
+if eq c 58
+cl = true
+end
+end
+put ot_x5_hs 0 n
+if dg
+put ot_x5_hs 1 1
+ret ot_x5_ip4 n
+end
+if cl
+put ot_x5_hs 1 2
+ret ot_x5_ip6 n
+end
+put ot_x5_hs 1 0
+ret ot_x5_dnsok 0 n
+end
+
+note ot_x5_dnsok: ot_x5_hb [o, o + n) is a name of labels: no empty label, no "*"
+fn ot_x5_dnsok o ulong n ulong to bool
+if eq n 0
+ret false
+end
+if or eq get ot_x5_hb o 46 eq get ot_x5_hb add o sub n 1 46
+ret false
+end
+for i ulong n bound 16777216
+c = get ot_x5_hb add o i
+if eq c 42
+ret false
+end
+if and eq c 46 gt i 0
+if eq get ot_x5_hb add o sub i 1 46
+ret false
+end
+end
+end
+ret true
+end
+
+note ot_x5_ip4: four decimal parts 0..255 without leading zeros into ot_x5_ia
+fn ot_x5_ip4 n ulong to bool
+k = ulong 0
+v = ulong 0
+d = ulong 0
+for i ulong add n 1 bound 16777216
+c = uchar 46
+if lt i n
+c = get ot_x5_hb i
+end
+if eq c 46
+if or or eq d 0 ge k 4 gt v 255
+ret false
+end
+put ot_x5_ia k uchar v
+k = add k 1
+v = 0
+d = 0
+else
+if and eq d 1 eq v 0
+ret false
+end
+v = add mul v 10 ulong sub c 48
+d = add d 1
+if gt d 3
+ret false
+end
+end
+end
+ret eq k 4
+end
+
+note ot_x5_hexv: a lower-case hex digit's value, 16 otherwise
+fn ot_x5_hexv c uchar to ulong
+if and ge c 48 le c 57
+ret ulong sub c 48
+end
+if and ge c 97 le c 102
+ret ulong add sub c 97 10
+end
+ret 16
+end
+
+note ot_x5_ip6: RFC 4291 2.2 forms 1 and 2 (no embedded IPv4) into ot_x5_ia
+fn ot_x5_ip6 n ulong to bool
+g = new ulong 8 0
+k = ulong 0
+dc = ulong 8
+i = ulong 0
+if and gt n 1 eq get ot_x5_hb 0 58
+if ne get ot_x5_hb 1 58
+ret false
+end
+dc = 0
+i = 2
+end
+while lt i n bound 256
+v = ulong 0
+d = ulong 0
+while lt i n bound 256
+x = ot_x5_hexv get ot_x5_hb i
+if eq x 16
+break
+end
+v = add mul v 16 x
+d = add d 1
+i = add i 1
+end
+if or or eq d 0 gt d 4 ge k 8
+ret false
+end
+put g k v
+k = add k 1
+if lt i n
+if ne get ot_x5_hb i 58
+ret false
+end
+i = add i 1
+if ge i n
+ret false
+end
+if eq get ot_x5_hb i 58
+if ne dc 8
+ret false
+end
+dc = k
+i = add i 1
+end
+end
+end
+ret ot_x5_ip6x g k dc
+end
+
+note ot_x5_ip6x: expand k groups with "::" before group dc (8: none) into ot_x5_ia
+fn ot_x5_ip6x g view ulong 8 k ulong dc ulong to bool
+if eq dc 8
+if ne k 8
+ret false
+end
+else
+if gt k 7
+ret false
+end
+end
+z = ulong 0
+if ne dc 8
+z = sub 8 k
+end
+for j ulong 8
+v = ulong 0
+if lt j dc
+v = get g j
+else
+if ge j add dc z
+v = get g sub j z
+end
+end
+put ot_x5_ia mul j 2 uchar shr v 8
+put ot_x5_ia add mul j 2 1 uchar and v 255
+end
+ret true
+end
+
+note ot_x5_ceq: store [v, v + n) equals ot_x5_hb [o, o + n), ASCII case-insensitive
+fn ot_x5_ceq v ulong o ulong n ulong to bool
+for i ulong n bound 16777216
+if ne ot_x5_low get ot_der_m add v i get ot_x5_hb add o i
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_lbls: store [v, v + n) is at least two labels, none empty, no "*"
+fn ot_x5_lbls v ulong n ulong to bool
+if eq n 0
+ret false
+end
+if or eq get ot_der_m v 46 eq get ot_der_m add v sub n 1 46
+ret false
+end
+dots = ulong 0
+for i ulong n bound 16777216
+c = get ot_der_m add v i
+if eq c 42
+ret false
+end
+if eq c 46
+dots = add dots 1
+if eq get ot_der_m add v sub i 1 46
+ret false
+end
+end
+end
+ret gt dots 0
+end
+
+note ot_x5_dnsm: the dNSName [v, v + l) matches the host
+fn ot_x5_dnsm v ulong l ulong to bool
+hn = get ot_x5_hs 0
+if eq l 0
+ret false
+end
+if eq get ot_der_m v 42
+if lt l 3
+ret false
+end
+if ne get ot_der_m add v 1 46
+ret false
+end
+if eq ot_x5_lbls add v 2 sub l 2 false
+ret false
+end
+f = ulong 0
+while lt f hn bound 256
+if eq get ot_x5_hb f 46
+break
+end
+f = add f 1
+end
+if or eq f 0 ge f hn
+ret false
+end
+if ne sub hn add f 1 sub l 2
+ret false
+end
+ret ot_x5_ceq add v 2 add f 1 sub l 2
+end
+if ne l hn
+ret false
+end
+ret ot_x5_ceq v 0 l
+end
+
+note ot_x5_ipm: the iPAddress [v, v + l) equals the host address
+fn ot_x5_ipm v ulong l ulong to bool
+n = ulong 4
+if eq get ot_x5_hs 1 2
+n = 16
+end
+if ne l n
+ret false
+end
+for i ulong n bound 16777216
+if ne get ot_der_m add v i get ot_x5_ia i
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_nmok: a SAN entry of record r matches the host
+fn ot_x5_nmok r ulong to bool
+if eq ot_x5_has r 128 false
+ret false
+end
+k = ot_x5_g r 16
+e = add k ot_x5_g r 17
+w = get ot_x5_hs 1
+while lt k e bound 16777216
+if eq ot_der_rd k e false
+ret false
+end
+t = ot_der_tg
+m = ot_der_nd
+if and eq w 0 eq t 130
+if ot_x5_dnsm ot_der_vo ot_der_vl
+ret true
+end
+end
+if and ne w 0 eq t 135
+if ot_x5_ipm ot_der_vo ot_der_vl
+ret true
+end
+end
+k = m
+end
+ret false
+end
+
+note ---- path checks ----
+
+note ot_x5_tok: record r is valid at now
+fn ot_x5_tok r ulong to bool
+t = get ot_x5_nw 0
+if lt t get ot_x5_tm mul r 2
+ret false
+end
+ret le t get ot_x5_tm add mul r 2 1
+end
+
+note ot_x5_iss: record x can have issued record c
+fn ot_x5_iss x ulong c ulong to bool
+n = ot_x5_g c 9
+if ne n ot_x5_g x 11
+ret false
+end
+if eq ot_der_eq ot_x5_g c 8 ot_x5_g x 10 n false
+ret false
+end
+a = ot_x5_g c 21
+b = ot_x5_g x 19
+if or eq a 0 eq b 0
+ret true
+end
+if ne a b
+ret false
+end
+ret ot_der_eq ot_x5_g c 20 ot_x5_g x 18 a
+end
+
+note ot_x5_sig: the signature of record c under the key of record x: 0, 5 or 8 (ot_pk_csig)
+fn ot_x5_sig c ulong x ulong to ulong
+put ot_pk_q 0 ot_x5_g c 4
+put ot_pk_q 1 ot_x5_g c 5
+put ot_pk_q 2 ot_x5_g c 2
+put ot_pk_q 3 sub ot_x5_g c 3 ot_x5_g c 2
+put ot_pk_q 4 ot_x5_g c 6
+put ot_pk_q 5 ot_x5_g c 7
+put ot_pk_q 6 ot_x5_g x 14
+put ot_pk_q 7 ot_x5_g x 15
+ret ot_pk_csig
+end
+
+note ot_x5_dcm: the dNSName constraint [c, c + cl) matches the name [n, n + nl) (store, case-insensitive)
+fn ot_x5_dcm c ulong cl ulong n ulong nl ulong to bool
+if eq cl 0
+ret true
+end
+if lt nl cl
+ret false
+end
+o = add n sub nl cl
+for i ulong cl bound 16777216
+if ne ot_x5_low get ot_der_m add c i ot_x5_low get ot_der_m add o i
+ret false
+end
+end
+if eq get ot_der_m c 46
+ret gt nl cl
+end
+if eq nl cl
+ret true
+end
+ret eq get ot_der_m sub o 1 46
+end
+
+note ot_x5_ncany: the subtree list [a, j) has a plain dNSName subtree; with n, nl: one matching that name
+fn ot_x5_ncany a ulong j ulong n ulong nl ulong any bool to bool
+k = a
+while lt k j bound 16777216
+if eq ot_der_ex k j 48 false
+ret false
+end
+m = ot_der_nd
+if ot_der_rd ot_der_vo m
+if and eq ot_der_tg 130 eq ot_der_nd m
+if any
+ret true
+end
+if ot_x5_dcm ot_der_vo ot_der_vl n nl
+ret true
+end
+end
+end
+k = m
+end
+ret false
+end
+
+note ot_x5_ncl: the leaf lf against one subtree list [a, j); ex: excluded, else permitted
+fn ot_x5_ncl a ulong j ulong lf ulong ex bool to bool
+if eq ex false
+if eq ot_x5_ncany a j 0 0 true false
+ret true
+end
+end
+k = ot_x5_g lf 16
+e = add k ot_x5_g lf 17
+while lt k e bound 16777216
+if eq ot_der_rd k e false
+ret false
+end
+m = ot_der_nd
+if eq ot_der_tg 130
+h = ot_x5_ncany a j ot_der_vo ot_der_vl false
+if eq h ex
+ret false
+end
+end
+k = m
+end
+ret true
+end
+
+note ot_x5_ncok: the leaf's dNSName SANs satisfy the nameConstraints of record r
+fn ot_x5_ncok r ulong lf ulong to bool
+i = ot_x5_g r 25
+e = add i ot_x5_g r 26
+while lt i e bound 16777216
+if eq ot_der_rd i e false
+ret false
+end
+j = ot_der_nd
+if eq ot_x5_ncl ot_der_vo j lf eq ot_der_tg 161 false
+ret false
+end
+i = j
+end
+ret true
+end
+
+note ot_x5_ca: issuer record r at path position i (1 = issues the leaf) meets its constraints
+fn ot_x5_ca r ulong i ulong lf ulong to bool
+if or eq ot_x5_has r 1 false eq ot_x5_has r 2 false
+ret false
+end
+if gt sub i 1 ot_x5_g r 23
+ret false
+end
+if ot_x5_has r 4
+if eq and ot_x5_g r 24 1024 0
+ret false
+end
+end
+if ot_x5_has r 256
+if eq ot_x5_ncok r lf false
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_cons: constraints (code 6) of the path ot_x5_pth [0 .. m]
+fn ot_x5_cons m ulong to bool
+lf = get ot_x5_pth 0
+if ot_x5_has lf 4
+if eq and ot_x5_g lf 24 32768 0
+ret false
+end
+end
+for i ulong m bound 16777216
+r = get ot_x5_pth i
+if ot_x5_has r 8
+if eq ot_x5_has r 16 false
+ret false
+end
+end
+if eq ot_x5_ca get ot_x5_pth add i 1 add i 1 lf false
+ret false
+end
+end
+ret true
+end
+
+note ot_x5_pev: the score of the path ot_x5_pth [0 .. m] (m: the trust anchor)
+fn ot_x5_pev m ulong to ulong
+for i ulong add m 1 bound 16777216
+if eq ot_x5_tok get ot_x5_pth i false
+ret 3
+end
+end
+c = ulong 0
+for i ulong m bound 16777216
+s = ot_x5_sig get ot_x5_pth i get ot_x5_pth add i 1
+if eq s 5
+ret 5
+end
+if ne s 0
+c = s
+end
+end
+if eq ot_x5_cons m false
+ret 6
+end
+for i ulong add m 1 bound 16777216
+if ne and ot_x5_g get ot_x5_pth i 22 96 0
+ret 7
+end
+end
+for i ulong add m 1 bound 16777216
+r = get ot_x5_pth i
+if ne ot_pk_kok ot_x5_g r 14 ot_x5_g r 15 0
+ret 8
+end
+end
+ret c
+end
+
+note ot_x5_cand: the t-th candidate issuer: presented certificates first, then the trust store
+fn ot_x5_cand t ulong to ulong
+nr = get ot_x5_st 0
+np = get ot_x5_st 2
+if lt t np
+ret add nr t
+end
+ret sub t np
+end
+
+note ot_x5_dfs: depth-first search from the leaf; the best path score, 4 when there is no path
+fn ot_x5_dfs lf ulong to ulong
+na = add get ot_x5_st 0 get ot_x5_st 2
+best = ulong 99
+d = ulong 0
+n = ulong 0
+put ot_x5_pth 0 lf
+put ot_x5_cur 0 0
+put ot_x5_on lf 1
+while true bound 4611686018427387904
+c = get ot_x5_pth d
+t = get ot_x5_cur d
+if ge t na
+put ot_x5_on c 0
+if eq d 0
+break
+end
+d = sub d 1
+else
+put ot_x5_cur d add t 1
+n = add n 1
+if gt n 1000000
+break
+end
+x = ot_x5_cand t
+if eq get ot_x5_on x 0
+if ot_x5_iss x c
+if lt x get ot_x5_st 0
+put ot_x5_pth add d 1 x
+s = ot_x5_pev add d 1
+if lt s best
+best = s
+end
+if eq best 0
+break
+end
+else
+d = add d 1
+put ot_x5_pth d x
+put ot_x5_cur d 0
+put ot_x5_on x 1
+end
+end
+end
+end
+end
+for i ulong add d 1 bound 16777216
+put ot_x5_on get ot_x5_pth i 0
+end
+if eq best 99
+ret 4
+end
+ret best
+end
+
+note ot_x5_check: validate the presented chain for host at now (Unix seconds); 0 or the code
+export fn ot_x5_check host view uchar * now long to int
+if eq add get ot_x5_st 2 get ot_x5_st 3 0
+ret 9
+end
+if gt get ot_x5_st 3 0
+ret 1
+end
+put ot_x5_nw 0 now
+lf = get ot_x5_st 0
+if eq ot_x5_host host false
+ret 2
+end
+if eq ot_x5_nmok lf false
+ret 2
+end
+if eq ot_x5_tok lf false
+ret 3
+end
+ret int ot_x5_dfs lf
+end
