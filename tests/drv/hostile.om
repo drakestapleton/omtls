@@ -398,6 +398,13 @@ put r 1 -101
 end
 end
 ot_tl_close
+note after close, read and write give defined refusals (-22 / false), never a trap
+if ne ot_tl_read b -22
+put r 1 -103
+end
+if ot_tl_write hd_ping
+put r 1 -104
+end
 ret
 end
 if lt x 0

@@ -1810,8 +1810,14 @@ end
 put ot_tl_v OT_TL_HOSTN n
 ip = new uchar 4 0
 put ot_tl_v OT_TL_SNI 1
+note no SNI for an IP literal (RFC 6066 3): dotted IPv4, or any host containing ':' (IPv6)
 if ot_dn_ipv4 part host 0 n ip
 put ot_tl_v OT_TL_SNI 0
+end
+for i ulong n
+if eq get host i 58
+put ot_tl_v OT_TL_SNI 0
+end
 end
 if or gt len alpn 255 eq len alpn 1
 z = fclose fd
@@ -1881,7 +1887,7 @@ if eq st OT_TL_PEERCLOSED
 ret 0
 end
 if ne st OT_TL_OPEN
-ret long neg ulong 22
+ret -22
 end
 if eq len b 0
 ret 0

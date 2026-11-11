@@ -439,7 +439,11 @@ c = ulong 32
 if eq curve 2
 c = 48
 end
-if or ne len pub add mul c 2 1 ne get pub 0 4
+note the length first, then the first byte: `or` evaluates both sides, so they are two tests
+if ne len pub add mul c 2 1
+ret false
+end
+if ne get pub 0 4
 ret false
 end
 if not ot_ec_import w OT_EC_QX part pub 1 c

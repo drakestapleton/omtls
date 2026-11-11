@@ -292,6 +292,10 @@ ed_num 6
 ed_say ed_nl
 end
 ed_count not or a b
+note an empty and a one-byte public key: a defined refusal, never a trap (review finding OMTLS-EC-EMPTY-POINT-TRAP)
+e0 = ot_ec_key curve part k 0 0
+e1 = ot_ec_key curve part k 0 1
+ed_count not or e0 e1
 if eq curve 1
 ed_xrange
 end
