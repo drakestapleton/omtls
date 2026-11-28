@@ -9,3 +9,8 @@ path vendor/omega-mv/om/sha256/sha256-om2.om, under vendor/omega-mcp/ (Apache-2.
 The test vectors under tests/vectors/ come from the sources named in tests/vectors/PROVENANCE.md (RFC text,
 NIST CAVP files, and Project Wycheproof files under the Apache License 2.0, whose licence text is kept beside
 them).
+
+"Sovereign Intelligence", "AienOS", "Aien", "aienux", "Interplane",
+"Interplane Strand Exchange", "Omega Helix", "Omega Studio",
+"Omega Verdant", "Omegese", and "Hop" are trademarks of M. Drake Stapleton.
+Section 6 of the Apache License does not grant trademark rights.
