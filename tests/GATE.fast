@@ -1,0 +1,15 @@
+note omtls 10-second quickstart gate (run via: build/gate tests/GATE.fast)
+note Runs pincheck, omtls build, AArch64 machine-code constant-time scan + mutant,
+note RFC 8448 full 1-RTT TLS 1.3 handshake replay, 27-case hostile TLS server suite,
+note and core TLS authentication/downgrade negative-control mutants.
+pincheck
+build omtls
+ctscan ctcore
+ctmut ct_eq16_rolled_branch ctcore tests/mutants/sym.txt
+build drv_r8448
+run drv_r8448 0 PASS tests/vectors/rfc8448/rfc8448.txt
+build drv_hostile
+run drv_hostile 0 PASS tests/fixtures/srv
+mut tls-skip-finished drv_hostile tests/mutants/tls.txt tests/fixtures/srv
+mut tls-skip-certificate-verify drv_hostile tests/mutants/tls.txt tests/fixtures/srv
+mut tls-allow-downgrade drv_hostile tests/mutants/tls.txt tests/fixtures/srv

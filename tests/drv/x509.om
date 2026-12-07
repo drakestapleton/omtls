@@ -13,6 +13,7 @@ note       refused by ot_x5_add, and with each single byte of the leaf inverted 
 note       return (a trap fails the whole run)
 text ot_x5_ar "x509"
 text ot_x5_wR "R"
+text ot_x5_wM "M"
 text ot_x5_wC "C"
 text ot_x5_wV "V"
 text ot_x5_wP "P"
@@ -133,6 +134,28 @@ e = ot_x5_ztdec 2
 put ot_x5_zrs 0 0
 r = ot_x5_zroots 3
 if ne r e
+ot_x5_ziw ot_x5_zsF
+ot_x5_ziw ot_x5_ar
+ot_x5_ziw ot_x5_zsL
+ot_x5_ziu get ot_x5_zik 70
+ot_x5_ziw ot_x5_zsS
+ot_x5_zitw 1
+ot_x5_ziw ot_x5_zsC
+ot_x5_ziw ot_x5_m7
+ot_x5_zil r
+ot_x5_ziw ot_x5_zsN
+put ot_x5_zik 69 add get ot_x5_zik 69 1
+ret
+end
+ot_x5_zipass
+end
+
+note ot_x5_zM: trust-store bundle loads at least e certificates with zero parse failures (portable across OS CA updates)
+fn ot_x5_zM to void
+e = ot_x5_ztdec 2
+put ot_x5_zrs 0 0
+r = ot_x5_zroots 3
+if or lt r e ne get ot_x5_st 5 0
 ot_x5_ziw ot_x5_zsF
 ot_x5_ziw ot_x5_ar
 ot_x5_ziw ot_x5_zsL
@@ -384,6 +407,10 @@ ret
 end
 if ot_x5_zteq 0 ot_x5_wR
 ot_x5_zR
+ret
+end
+if ot_x5_zteq 0 ot_x5_wM
+ot_x5_zM
 ret
 end
 if ot_x5_zteq 0 ot_x5_wV

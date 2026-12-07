@@ -13,9 +13,13 @@ record layer and key schedule in `src/tls.om`:
 | `seq_fits` | the sequence number never wraps (2^64 - 1 is refused) | `ot_tl_dec`, `ot_tl_wrec` |
 | `hkdfLabel_length`, `hkdfLabel_fits` | the HkdfLabel encoding's length, and that it fits the 330-byte info buffer | `ot_tl_info` (RFC 8446 7.1) |
 | `labels_distinct`, `labels_short`, `hkdfLabel_injective_label` | the nine key-schedule labels are distinct and short, and the encoding determines the label, so no two derivations from one secret share an HKDF info input | `ot_tl_info`, `ot_tl_derive`, `ot_tl_keys` |
+| `neg_ctrl_oversized_protected_record_overflows_buf` | broken-model negative control: dropping the `2^14 + 256` cap overflows `recBuf` | `ot_tl_rdrec` |
+| `neg_ctrl_nonce_without_seq_collides` | broken-model negative control: omitting sequence-number XOR breaks nonce injectivity | `ot_tl_nonce` |
+| `neg_ctrl_seq_wrap_hits_zero` | broken-model negative control: allowing `2^64 - 1` wraps `(s + 1) mod 2^64` back to `0` | `ot_tl_dec`, `ot_tl_wrec` |
+| `neg_ctrl_duplicate_hkdf_label_breaks_distinct` | broken-model negative control: colliding two key-schedule labels refutes `Nodup` | `ot_tl_info` |
 
 NOT_PROVEN: that the compiled Omega code implements these models (the tests carry that weight: the RFC 8448
 replay checks the key schedule and nonces byte for byte), and anything about the cryptographic strength of
 SHA-256, HKDF, the AEADs or X25519.
 
-Check: `lean proofs/Omtls.lean` exits 0 with no output (Lean 4; the version used is in the report).
+Check: `lean -DwarningAsError=true proofs/Omtls.lean` exits 0 with 15/15 theorems (`11` positive + `4` broken-model negative controls), `0 sorry`, `0 native_decide`, and `#print axioms` strictly within standard core axioms (`[propext, Quot.sound]` or `[]`).

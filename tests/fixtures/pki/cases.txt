@@ -14,8 +14,8 @@ R store_no_end -2 storeNoEnd.pem
 R store_unparsable_cert_skipped 1 storeJunkCert.pem
 R store_empty 0 storeEmpty.pem
 R store_missing -1 nonexistent.pem
-# the Spark system bundle (sha256 in PROVENANCE): every one of its 121 certificates loads
-R system_bundle 121 /etc/ssl/certs/ca-certificates.crt
+# system CA bundle: every certificate present loads cleanly (zero skipped) and at least 50 roots are loaded
+M system_bundle 50 /etc/ssl/certs/ca-certificates.crt
 #
 # --- good chains
 C rsa_ok 0 1798761600 mail.test storeR.pem lR.der intR.der

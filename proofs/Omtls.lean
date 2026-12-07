@@ -81,4 +81,59 @@ theorem hkdfLabel_injective_label (len : Nat) (l1 l2 ctx : List Nat)
   simp [hkdfLabel] at h
   exact h.2
 
+/-! ## Broken-Model Negative Controls (Proving Non-Vacuity) -/
+
+/-- Negative Control 1: Dropping the protected record cap (`limit true = 16640`) overflows `recBuf` (`16645`). -/
+theorem neg_ctrl_oversized_protected_record_overflows_buf :
+    ¬ (5 + (limit true + 1) ≤ recBuf) := by
+  simp [limit, recBuf]
+
+/-- Negative Control 2: Dropping sequence-number XOR from per-record nonces (matching mutant
+    `tls-nonce-without-sequence`) breaks injectivity immediately. -/
+def buggyNonce (iv _seq : Nat) : Nat := iv
+
+theorem neg_ctrl_nonce_without_seq_collides (iv : Nat) :
+    ¬ (∀ a b : Nat, buggyNonce iv a = buggyNonce iv b → a = b) := by
+  intro hinj
+  have h := hinj 0 1 rfl
+  contradiction
+
+/-- Negative Control 3: Allowing sequence number `2^64 - 1` wraps `(s + 1) mod 2^64` back to `0`,
+    reusing the initial AEAD nonce. -/
+theorem neg_ctrl_seq_wrap_hits_zero :
+    let s := 2^64 - 1
+    ¬ (s + 1 < 2^64) ∧ (s + 1) % 2^64 = 0 := by
+  omega
+
+/-- Negative Control 4: Colliding two TLS 1.3 key-schedule labels breaks `Nodup` domain separation. -/
+def brokenLabels : List (List Nat) :=
+  [ [100,101,114,105,118,101,100],
+    [115,32,104,115,32,116,114,97,102,102,105,99],
+    [115,32,104,115,32,116,114,97,102,102,105,99],
+    [99,32,97,112,32,116,114,97,102,102,105,99],
+    [115,32,97,112,32,116,114,97,102,102,105,99],
+    [107,101,121],
+    [105,118],
+    [102,105,110,105,115,104,101,100],
+    [116,114,97,102,102,105,99,32,117,112,100] ]
+
+theorem neg_ctrl_duplicate_hkdf_label_breaks_distinct : ¬ brokenLabels.Nodup := by
+  decide
+
 end Omtls
+
+#print axioms Omtls.record_fits
+#print axioms Omtls.inner_fits_pending
+#print axioms Omtls.hs_body_fits
+#print axioms Omtls.queue_fits
+#print axioms Omtls.nonce_injective
+#print axioms Omtls.seq_fits
+#print axioms Omtls.hkdfLabel_length
+#print axioms Omtls.hkdfLabel_fits
+#print axioms Omtls.labels_distinct
+#print axioms Omtls.labels_short
+#print axioms Omtls.hkdfLabel_injective_label
+#print axioms Omtls.neg_ctrl_oversized_protected_record_overflows_buf
+#print axioms Omtls.neg_ctrl_nonce_without_seq_collides
+#print axioms Omtls.neg_ctrl_seq_wrap_hits_zero
+#print axioms Omtls.neg_ctrl_duplicate_hkdf_label_breaks_distinct
