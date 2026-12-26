@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/der.om: ot_der_ and ot_b64_ cases. Arguments: vector files. Line forms (hex "-" = empty):
 note   R <name> OK <tag> <value-length> <hex> | R <name> BAD <hex>   ot_der_rd over exactly the bytes;
 note       OK also needs the TLV to end at the last byte

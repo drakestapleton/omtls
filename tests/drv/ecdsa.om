@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/ecdsa.om: ECDSA P-256/P-384 verification against vector files (Wycheproof and NIST CAVP SigVer,
 note converted to lines "NAME CURVEBITS ENC RC HASHBITS PUB SIG MSG DIGEST", ENC d = DER, r = raw r||s, RC the expected
 note result code: 0 the signature is valid, 1 it must be refused). Every line: the digest must equal ot_hash(MSG)

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/speed.om: handshakes per second and bulk throughput of the client.
 note usage: build/drv_speed FIXTURE-DIR hs N SUITE [PORT]     N full handshakes (SUITE 4865 or 4867)
 note        build/drv_speed FIXTURE-DIR bulk MIB SUITE [PORT]  one connection, MIB MiB of application data sent

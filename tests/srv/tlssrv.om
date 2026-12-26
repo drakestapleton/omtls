@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/srv/tlssrv.om: a TLS 1.3 SERVER for tests only (prefix ot_ts_). Never part of a product build.
 note It reuses the client's record layer and key schedule (src/tls.om: the same functions serve both directions
 note because a process holds one connection) and signs CertificateVerify with RSA-PSS-SHA256 using a test key

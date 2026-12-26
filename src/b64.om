@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note b64.om (ot_b64_): strict base64 decoding (RFC 4648 section 4) of bytes in the store ot_der_m.
 note Whitespace (space, tab, CR, LF) between characters is skipped, as RFC 7468 section 3 lets a PEM
 note body wrap lines. Everything else is refused: a character outside the alphabet, a total count

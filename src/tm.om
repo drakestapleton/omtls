@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tm.om (ot_tm_): civil UTC date-time to Unix seconds, and the two ASN.1 time forms that
 note RFC 5280 4.1.2.5 allows in a certificate (UTCTime YYMMDDHHMMSSZ, GeneralizedTime YYYYMMDDHHMMSSZ:
 note Z only, seconds present, no fraction; UTCTime YY >= 50 is 19YY, YY < 50 is 20YY).

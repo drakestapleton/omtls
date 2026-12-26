@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/hostile.om: the client against the hostile test server (tests/srv/tlssrv.om), one forked server per
 note case on a random private loopback port. Each case states the client's defined result; the server then reads
 note everything the client sends until it closes and counts records that are not alerts: that count must be 0 in every

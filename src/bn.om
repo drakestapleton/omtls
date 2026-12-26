@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note Public-data arithmetic. Little-endian radix 2^32 limbs, each held in ulong.
 note 512 limbs is a stack-sized limit of this compiler without runtime allocation, not key policy.
 note Context: limb count, -n[0]^-1 mod 2^32, then 512 modulus limbs.

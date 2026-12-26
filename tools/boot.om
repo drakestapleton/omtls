@@ -1,5 +1,5 @@
 om2
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note boot.om: build one omtls unit with the pinned compiler. It is the only program built by hand:
 note   mkdir -p build && ./omc < tools/boot.om > build/boot && chmod 755 build/boot
 note usage: build/boot UNIT [MUTANTS-FILE MUTANT-NAME]

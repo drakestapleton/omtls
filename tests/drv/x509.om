@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/x509.om: ot_x5_ and ot_pk_tls cases. Arguments: case files ("--time" first: also print
 note one TIME line per trust-store load and per chain check). Paths are relative to the case file,
 note except those starting "/". Line forms:

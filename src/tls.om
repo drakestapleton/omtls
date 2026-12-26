@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tls.om: TLS 1.3 client (RFC 8446), client side only, one connection per process (prefix ot_tl_).
 note Profile: TLS_CHACHA20_POLY1305_SHA256 and TLS_AES_128_GCM_SHA256, X25519 key share, certificate authentication of
 note the server (src/x509.om, src/pkv.om), SNI, optional ALPN (one protocol), KeyUpdate, close_notify, an empty client

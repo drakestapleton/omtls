@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note pkv.om (ot_pk_): public keys and signature algorithms of X.509 and TLS 1.3, dispatched to the
 note primitives of CONTRACT revision 2 (ot_rsa_key / ot_rsa_pkcs1 / ot_rsa_pss, ot_ec_key /
 note ot_ec_verify, ot_hash, the vendored SHA-256 and ot_s5_ for SHA-384/512). Public data only.

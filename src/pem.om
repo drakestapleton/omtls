@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note pem.om (ot_pem_): RFC 7468 CERTIFICATE blocks in the store ot_der_m.
 note A block is a line that starts "-----BEGIN CERTIFICATE-----" (then optional spaces or tabs, then
 note the line end), a base64 body (ot_b64_dec rules: whitespace and line breaks allowed, nothing

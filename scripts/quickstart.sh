@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+# SPDX-License-Identifier: MIT
 # 30-second quickstart build & verification script for omtls (Linux AArch64).
 # Usage:
 #   sh scripts/quickstart.sh          # builds omtls + runs 10-second fast gate (ctscan, RFC 8448, 27-case hostile server, TLS mutants)

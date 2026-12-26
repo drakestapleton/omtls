@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/tlshook.om: the TEST build's side of the TLS hooks (product builds link src/tlsprod.om instead).
 note A test driver may fix the ClientHello body and the X25519 private key (RFC 8448 replay), fix the clock, pin the
 note expected leaf certificate instead of validating a chain (the RFC 8448 server certificate has no SAN and expired in

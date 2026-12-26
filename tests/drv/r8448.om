@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/r8448.om: replay of RFC 8448 section 3 ("Simple 1-RTT Handshake") byte for byte.
 note The client (src/tls.om, with the test hooks of tests/tlshook.om) is given the trace's ClientHello and X25519 private
 note key, and pinned to the trace's server certificate (it has no subjectAltName and is RSA-1024: the replay lowers

@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note omtls RSA signature verification, RFC 8017: RSAVP1 (5.2.2), RSASSA-PKCS1-v1_5 verify (8.2.2),
 note RSASSA-PSS verify (8.1.2 with EMSA-PSS-VERIFY 9.1.2) and MGF1 (B.2.1). Every input is public, so the
 note code is variable time; it is strict and never traps on hostile input.

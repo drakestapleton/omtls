@@ -117,4 +117,4 @@ lean -DwarningAsError=true proofs/Omtls.lean
 
 - **Canonical Forge (Interplane):** [`https://interplane.io/drakestapleton/omtls`](https://interplane.io/drakestapleton/omtls) (`https://interplane.io/drakestapleton/omtls.git`)
 - **Public Mirror (GitHub):** `https://github.com/drakestapleton/omtls`
-- **License:** `Apache-2.0 WITH LLVM-exception` — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). `vendor/omega-mcp/sha256-om2.om` is copied unchanged from `omega-mcp` (see `NOTICE`).
+- **License:** [MIT License](LICENSE) for first-party software and bundled documentation — see [`NOTICE`](NOTICE). `vendor/omega-mcp/sha256-om2.om` is copied unchanged from `omega-mcp` under its original terms (see `NOTICE`).

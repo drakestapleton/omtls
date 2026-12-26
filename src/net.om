@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note net.om: name resolution and TCP for omtls (prefix ot_dn_ and ot_io_).
 note Resolution order: a dotted IPv4 literal; then /etc/hosts (IPv4 lines); then one DNS A query over UDP to the
 note first IPv4 "nameserver" of /etc/resolv.conf (RFC 1035 4.1; recursion desired). The answer is not authenticated:

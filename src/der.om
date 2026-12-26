@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note der.om (ot_der_): strict DER reader (ITU-T X.690 08/2015 section 10 on top of section 8).
 note Omega never passes a global (error 19), not even a part of one, so every reader here works on
 note offsets into the one byte store ot_der_m and names it directly. x509.om owns the store layout

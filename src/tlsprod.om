@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tlsprod.om: the product's side of the TLS layer's hooks. Tests link tests/tlshook.om instead, which can fix the
 note ClientHello, the private key, the clock and a pinned leaf for the RFC 8448 replay and can log secrets. None of that
 note exists in a product build: these functions are the only definitions of the hook names there.

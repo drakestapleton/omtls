@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note ec.om: ECDSA signature VERIFICATION on P-256 and P-384 (FIPS 186-4 6.4, SEC 1 4.1.4), prefix ot_ec_.
 note Public data only (certificates, CertificateVerify): variable time is acceptable; strictness is not optional.
 note Representation: a workspace w (ulong 1024) of 64 slots of 16 words; slot s holds a number as little-endian

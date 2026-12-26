@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/tm.om: ot_tm_ cases. Arguments: vector files. Line forms:
 note   T <name> <seconds|BAD> <hex of the whole time TLV>   ot_tm_der over exactly those bytes
 note   C <name> <seconds> <y> <mo> <d> <h> <mi> <s>          ot_tm_civil

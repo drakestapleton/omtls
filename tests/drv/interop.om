@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note tests/drv/interop.om: the client against OpenSSL's s_server as a VERIFICATION ORACLE (never linked, never in the
 note product). For each certificate type (RSA-2048 leaf signed by an RSA root: RSA-PSS CertificateVerify and a
 note PKCS#1 v1.5 certificate signature; ECDSA P-256 leaf signed by a P-384 root: ECDSA CertificateVerify and an

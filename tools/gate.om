@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note gate.om: the omtls gate. Build: build/boot gate (units/gate.list). Run from the repository root:
 note   build/gate [GATE-FILE]        (default tests/GATE)
 note First it reads PIN (the one place the compiler pin is written: "omega-mv <40 hex>" then "omc-sha256 <64 hex>")

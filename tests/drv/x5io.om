@@ -1,4 +1,4 @@
-note SPDX-License-Identifier: Apache-2.0
+note SPDX-License-Identifier: MIT
 note x5io.om: test-driver helpers shared by tests/drv/{tm,der,x509}.om (not part of the library).
 note Output to stdout, a whole vector file in memory, one line at a time split into tokens on
 note spaces and tabs, decimal and hex tokens, and the CONTRACT summary line.

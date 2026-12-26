@@ -1,6 +1,14 @@
 omtls
 Copyright 2026 AIEN (aien-dev)
 
+Drake Stapleton licenses the first-party software and its accompanying
+documentation in this revision under the MIT License in LICENSE.
+
+This grant covers only rights held by Drake Stapleton. Earlier releases,
+other contributors' rights and separately licensed components retain their
+own terms. Keep their applicable notices. Trademarks, papers, standalone
+proofs, datasets, model weights, recordings and images remain separate.
+
 This product includes software from omega-mv (Radicle rad:z6do9WDBhuSnvopDkgFdFr1yWA62), copied unchanged
 from omega-mcp (Radicle rad:z3e8UBQVfwEcESJrcTWEbyMAHWFBZ) commit 3c554d1637de3da1220c8c5340f4ef8ca64702c3,
 path vendor/omega-mv/om/sha256/sha256-om2.om, under vendor/omega-mcp/ (Apache-2.0):
@@ -13,4 +21,4 @@ them).
 "AienOS", "Aien", "aienux", "Interplane", "Interplane Strand Exchange",
 "Omega Helix", "Omegese", "HopBot", and "Omega Studio" (TM) are trademarks
 or brand designations of M. Drake Stapleton.
-Section 6 of the Apache License, Version 2.0 does not grant trademark rights.
+The MIT License grants no trademark rights.
